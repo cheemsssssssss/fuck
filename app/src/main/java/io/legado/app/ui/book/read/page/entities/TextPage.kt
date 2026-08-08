@@ -9,11 +9,13 @@ import androidx.annotation.Keep
 import androidx.core.graphics.withTranslation
 import io.legado.app.R
 import io.legado.app.help.PaintPool
+import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.ui.book.read.page.ContentTextView
 import io.legado.app.ui.book.read.page.entities.TextChapter.Companion.emptyTextChapter
 import io.legado.app.ui.book.read.page.entities.column.TextBaseColumn
 import io.legado.app.ui.book.read.page.entities.column.TextColumn
 import io.legado.app.ui.book.read.page.provider.ChapterProvider
+import io.legado.app.ui.config.readConfig.ReadConfig
 import io.legado.app.utils.canvasrecorder.CanvasRecorderFactory
 import io.legado.app.utils.canvasrecorder.recordIfNeeded
 import io.legado.app.utils.dpToPx
@@ -94,7 +96,7 @@ data class TextPage(
      * 底部对齐更新行位置
      */
     fun upLinesPosition() {
-        if (!ChapterProvider.renderStyle.textBottomJustify) return
+        if (!ReadBookConfig.textBottomJustify) return
         if (textLines.size <= 1) return
         if (leftLineSize == 0) {
             leftLineSize = lineSize
@@ -297,7 +299,7 @@ data class TextPage(
     }
 
     fun draw(view: ContentTextView, canvas: Canvas, relativeOffset: Float) {
-        if (ChapterProvider.renderStyle.optimizeRender) {
+        if (ReadConfig.optimizeRender) {
             render(view)
             canvas.withTranslation(0f, relativeOffset) {
                 canvasRecorder.draw(this)
@@ -366,9 +368,8 @@ data class TextPage(
     }
 
     fun upRenderHeight() {
-        val renderStyle = ChapterProvider.renderStyle
-        val underlineExtraHeight = if (renderStyle.underline) {
-            (renderStyle.underlinePadding + renderStyle.underlineHeight).dpToPx().toInt()
+        val underlineExtraHeight = if (ReadBookConfig.underline) {
+            (ReadBookConfig.durConfig.underlinePadding + ReadBookConfig.underlineHeight).dpToPx().toInt()
         } else {
             0
         }

@@ -21,12 +21,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.legado.app.R
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LegadoTheme.composeEngine
 import io.legado.app.ui.theme.ThemeResolver
@@ -51,7 +58,7 @@ fun CompactDropdownSettingItem(
     description: String? = null,
     imageVector: ImageVector? = null,
     color: Color? = LegadoTheme.colorScheme.onSheetContent,
-    cornerRadius: androidx.compose.ui.unit.Dp = 8.dp,
+    shape: Shape = MaterialTheme.shapes.small,
     onValueChange: (String) -> Unit
 ) {
     if (ThemeResolver.isMiuixEngine(composeEngine)) {
@@ -84,7 +91,7 @@ fun CompactDropdownSettingItem(
             description = description,
             imageVector = imageVector,
             color = color,
-            cornerRadius = cornerRadius,
+            shape = shape,
             trailingContent = {
                 TextCard(
                     cornerRadius = 8.dp,
@@ -129,7 +136,7 @@ fun CompactSliderSettingItem(
     description: String? = null,
     imageVector: ImageVector? = null,
     color: Color? = LegadoTheme.colorScheme.onSheetContent,
-    cornerRadius: androidx.compose.ui.unit.Dp = 8.dp,
+    shape: Shape = MaterialTheme.shapes.small,
     onValueChange: (Float) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -187,7 +194,7 @@ fun CompactSliderSettingItem(
             description = description,
             imageVector = imageVector,
             color = color,
-            cornerRadius = cornerRadius,
+            shape = shape,
             expanded = expanded,
             onExpandChange = { expanded = it },
             trailingContent = {
@@ -236,7 +243,7 @@ fun CompactSwitchSettingItem(
     description: String? = null,
     imageVector: ImageVector? = null,
     color: Color? = LegadoTheme.colorScheme.onSheetContent,
-    cornerRadius: androidx.compose.ui.unit.Dp = 8.dp,
+    shape: Shape = MaterialTheme.shapes.small,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -255,7 +262,7 @@ fun CompactSwitchSettingItem(
             description = description,
             imageVector = imageVector,
             color = color,
-            cornerRadius = cornerRadius,
+            shape = shape,
             enabled = enabled,
             semanticRole = Role.Switch,
             semanticToggleState = checked,
@@ -280,7 +287,7 @@ fun CompactClickableSettingItem(
     description: String? = null,
     imageVector: ImageVector? = null,
     color: Color? = LegadoTheme.colorScheme.onSheetContent,
-    cornerRadius: androidx.compose.ui.unit.Dp = 8.dp,
+    shape: Shape = MaterialTheme.shapes.small,
     trailingContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
@@ -297,7 +304,7 @@ fun CompactClickableSettingItem(
             description = description,
             imageVector = imageVector,
             color = color,
-            cornerRadius = cornerRadius,
+            shape = shape,
             trailingContent = trailingContent ?: {
                 Icon(
                     imageVector = Icons.Default.ChevronRight,

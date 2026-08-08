@@ -4,8 +4,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
@@ -22,29 +27,20 @@ import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import org.koin.androidx.compose.koinViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-
-@Composable
-fun DownloadCacheConfigRouteScreen(
-    onBackClick: () -> Unit,
-    viewModel: DownloadCacheConfigViewModel = koinViewModel(),
-) {
-    DownloadCacheConfigScreen(
-        state = viewModel.uiState.collectAsStateWithLifecycle().value,
-        onIntent = viewModel::onIntent,
-        onBackClick = onBackClick,
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadCacheConfigScreen(
-    state: DownloadCacheConfigUiState,
-    onIntent: (DownloadCacheConfigIntent) -> Unit,
     onBackClick: () -> Unit,
+    viewModel: DownloadCacheConfigViewModel = koinViewModel()
 ) {
-    val settings = state.settings
+    val context = LocalContext.current
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
+
+    var showClearBookCacheDialog by remember { mutableStateOf(false) }
+    var showShrinkDbDialog by remember { mutableStateOf(false) }
+    var showClearCoverCacheDialog by remember { mutableStateOf(false) }
+    var showClearMangaCacheDialog by remember { mutableStateOf(false) }
 
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -71,29 +67,17 @@ fun DownloadCacheConfigScreen(
                         title = stringResource(R.string.cover_cache),
                         description = stringResource(
                             R.string.cache_size_mb,
-                            state.coverCacheSizeMb
+                            viewModel.coverCacheSize
                         ),
-                        onClick = {
-                            onIntent(
-                                DownloadCacheConfigIntent.ShowDialog(
-                                    DownloadCacheConfigDialog.ClearCoverCache
-                                )
-                            )
-                        }
+                        onClick = { showClearCoverCacheDialog = true }
                     )
                     ClickableSettingItem(
                         title = stringResource(R.string.manga_cache),
                         description = stringResource(
                             R.string.cache_size_mb,
-                            state.mangaCacheSizeMb
+                            viewModel.mangaCacheSize
                         ),
-                        onClick = {
-                            onIntent(
-                                DownloadCacheConfigIntent.ShowDialog(
-                                    DownloadCacheConfigDialog.ClearMangaCache
-                                )
-                            )
-                        }
+                        onClick = { showClearMangaCacheDialog = true }
                     )
                 }
 
@@ -101,26 +85,23 @@ fun DownloadCacheConfigScreen(
                     SliderSettingItem(
                         title = stringResource(R.string.threads_num_title),
                         description = stringResource(R.string.threads_num_summary),
-                        value = settings.threadCount.toFloat(),
+                        value = DownloadCacheConfig.threadCount.toFloat(),
                         defaultValue = 8f,
                         valueRange = 1f..256f,
-                        onValueChange = {
-                            onIntent(DownloadCacheConfigIntent.SetThreadCount(it.toInt()))
-                        }
+                        onValueChange = { DownloadCacheConfig.threadCount = it.toInt() }
                     )
 
                     SliderSettingItem(
                         title = stringResource(R.string.cache_book_threads_num_title),
                         description = stringResource(R.string.cache_book_threads_num_summary),
-                        value = settings.cacheBookThreadCount
+                        value = DownloadCacheConfig.cacheBookThreadCount
                             .coerceIn(1, CacheBook.maxDownloadConcurrency)
                             .toFloat(),
                         defaultValue = CacheBook.maxDownloadConcurrency.toFloat(),
                         valueRange = 1f..CacheBook.maxDownloadConcurrency.toFloat(),
                         onValueChange = {
-                            onIntent(
-                                DownloadCacheConfigIntent.SetCacheBookThreadCount(it.toInt())
-                            )
+                            DownloadCacheConfig.cacheBookThreadCount =
+                                it.toInt().coerceIn(1, CacheBook.maxDownloadConcurrency)
                         }
                     )
 
@@ -128,14 +109,12 @@ fun DownloadCacheConfigScreen(
                         title = stringResource(R.string.pre_download),
                         description = stringResource(
                             R.string.pre_download_s,
-                            settings.preDownloadNum
+                            DownloadCacheConfig.preDownloadNum
                         ),
-                        value = settings.preDownloadNum.toFloat(),
+                        value = DownloadCacheConfig.preDownloadNum.toFloat(),
                         defaultValue = 10f,
                         valueRange = 0f..100f,
-                        onValueChange = {
-                            onIntent(DownloadCacheConfigIntent.SetPreDownloadNum(it.toInt()))
-                        }
+                        onValueChange = { DownloadCacheConfig.preDownloadNum = it.toInt() }
                     )
                 }
 
@@ -144,13 +123,13 @@ fun DownloadCacheConfigScreen(
                         title = stringResource(R.string.bitmap_cache_size),
                         description = stringResource(
                             R.string.bitmap_cache_size_summary,
-                            settings.bitmapCacheSize
+                            DownloadCacheConfig.bitmapCacheSize
                         ),
-                        value = settings.bitmapCacheSize.toFloat(),
+                        value = DownloadCacheConfig.bitmapCacheSize.toFloat(),
                         defaultValue = 32f,
                         valueRange = 1f..2047f,
                         onValueChange = {
-                            onIntent(DownloadCacheConfigIntent.SetBitmapCacheSize(it.toInt()))
+                            viewModel.updateBitmapCacheSize(it.toInt())
                         }
                     )
 
@@ -158,31 +137,27 @@ fun DownloadCacheConfigScreen(
                         title = stringResource(R.string.image_retain_number),
                         description = stringResource(
                             R.string.image_retain_number_summary,
-                            settings.imageRetainNum
+                            DownloadCacheConfig.imageRetainNum
                         ),
-                        value = settings.imageRetainNum.toFloat(),
+                        value = DownloadCacheConfig.imageRetainNum.toFloat(),
                         defaultValue = 10f,
                         valueRange = 0f..100f,
-                        onValueChange = {
-                            onIntent(DownloadCacheConfigIntent.SetImageRetainNum(it.toInt()))
-                        }
+                        onValueChange = { DownloadCacheConfig.imageRetainNum = it.toInt() }
                     )
                 }
 
                 SplicedColumnGroup(title = stringResource(R.string.network)) {
                     InputSettingItem(
                         title = stringResource(R.string.user_agent),
-                        value = settings.userAgent,
-                        onConfirm = { onIntent(DownloadCacheConfigIntent.SetUserAgent(it)) }
+                        value = DownloadCacheConfig.userAgent,
+                        onConfirm = { viewModel.saveUserAgent(it) }
                     )
 
                     SwitchSettingItem(
                         title = "Cronet",
                         description = stringResource(R.string.pref_cronet_summary),
-                        checked = settings.cronetEnabled,
-                        onCheckedChange = {
-                            onIntent(DownloadCacheConfigIntent.SetCronetEnabled(it))
-                        }
+                        checked = DownloadCacheConfig.cronetEnable,
+                        onCheckedChange = { DownloadCacheConfig.cronetEnable = it }
                     )
                 }
 
@@ -190,72 +165,64 @@ fun DownloadCacheConfigScreen(
                     ClickableSettingItem(
                         title = stringResource(R.string.clear_cache),
                         description = stringResource(R.string.clear_cache_summary),
-                        onClick = {
-                            onIntent(
-                                DownloadCacheConfigIntent.ShowDialog(
-                                    DownloadCacheConfigDialog.ClearBookCache
-                                )
-                            )
-                        }
+                        onClick = { showClearBookCacheDialog = true }
                     )
 
                     ClickableSettingItem(
                         title = stringResource(R.string.shrink_database),
                         description = stringResource(R.string.shrink_database_summary),
-                        onClick = {
-                            onIntent(
-                                DownloadCacheConfigIntent.ShowDialog(
-                                    DownloadCacheConfigDialog.ShrinkDatabase
-                                )
-                            )
-                        }
+                        onClick = { showShrinkDbDialog = true }
                     )
                 }
             }
         }
 
         AppAlertDialog(
-            show = state.dialog == DownloadCacheConfigDialog.ClearBookCache,
-            onDismissRequest = { onIntent(DownloadCacheConfigIntent.DismissDialog) },
+            show = showClearBookCacheDialog,
+            onDismissRequest = { showClearBookCacheDialog = false },
             title = stringResource(R.string.clear_cache),
             text = stringResource(R.string.sure_del),
             onConfirm = {
-                onIntent(DownloadCacheConfigIntent.ConfirmDialog)
+                viewModel.clearBookCache(context)
+                showClearBookCacheDialog = false
             },
-            onDismiss = { onIntent(DownloadCacheConfigIntent.DismissDialog) }
+            onDismiss = { showClearBookCacheDialog = false }
         )
 
         AppAlertDialog(
-            show = state.dialog == DownloadCacheConfigDialog.ClearCoverCache,
-            onDismissRequest = { onIntent(DownloadCacheConfigIntent.DismissDialog) },
+            show = showClearCoverCacheDialog,
+            onDismissRequest = { showClearCoverCacheDialog = false },
             title = stringResource(R.string.cover_cache),
             text = stringResource(R.string.sure_del),
             onConfirm = {
-                onIntent(DownloadCacheConfigIntent.ConfirmDialog)
+                viewModel.clearCoverCache()
+                showClearCoverCacheDialog = false
             },
-            onDismiss = { onIntent(DownloadCacheConfigIntent.DismissDialog) }
+            onDismiss = { showClearCoverCacheDialog = false }
         )
 
         AppAlertDialog(
-            show = state.dialog == DownloadCacheConfigDialog.ClearMangaCache,
-            onDismissRequest = { onIntent(DownloadCacheConfigIntent.DismissDialog) },
+            show = showClearMangaCacheDialog,
+            onDismissRequest = { showClearMangaCacheDialog = false },
             title = stringResource(R.string.manga_cache),
             text = stringResource(R.string.sure_del),
             onConfirm = {
-                onIntent(DownloadCacheConfigIntent.ConfirmDialog)
+                viewModel.clearMangaCache()
+                showClearMangaCacheDialog = false
             },
-            onDismiss = { onIntent(DownloadCacheConfigIntent.DismissDialog) }
+            onDismiss = { showClearMangaCacheDialog = false }
         )
 
         AppAlertDialog(
-            show = state.dialog == DownloadCacheConfigDialog.ShrinkDatabase,
-            onDismissRequest = { onIntent(DownloadCacheConfigIntent.DismissDialog) },
+            show = showShrinkDbDialog,
+            onDismissRequest = { showShrinkDbDialog = false },
             title = stringResource(R.string.shrink_database),
             text = stringResource(R.string.sure),
             onConfirm = {
-                onIntent(DownloadCacheConfigIntent.ConfirmDialog)
+                viewModel.shrinkDatabase()
+                showShrinkDbDialog = false
             },
-            onDismiss = { onIntent(DownloadCacheConfigIntent.DismissDialog) }
+            onDismiss = { showShrinkDbDialog = false }
         )
     }
 }

@@ -2,7 +2,6 @@ package io.legado.app.ui.widget.components.explore
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -34,10 +33,7 @@ fun ExploreKindItem(
     backgroundColor: androidx.compose.ui.graphics.Color = LegadoTheme.colorScheme.surfaceContainer,
     displayText: String = kind.title,
     isSelected: Boolean = false,
-    trailingIcon: (@Composable () -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
-    textAlign: TextAlign = TextAlign.Center,
-    minHeight: Dp = 0.dp,
+    trailingIcon: (@Composable () -> Unit)? = null
 ) {
     CompositionLocalProvider(
         LocalMinimumInteractiveComponentSize provides Dp.Unspecified
@@ -71,7 +67,6 @@ fun ExploreKindItem(
         if (isClickable) {
             GlassCard(
                 onClick = onClick,
-                onLongClick = onLongClick,
                 cornerRadius = cornerRadius,
                 containerColor = containerColor,
                 contentColor = contentColor,
@@ -81,9 +76,7 @@ fun ExploreKindItem(
                     text = displayText,
                     isClickable = true,
                     contentColor = contentColor,
-                    trailingIcon = trailingIcon,
-                    textAlign = textAlign,
-                    minHeight = minHeight,
+                    trailingIcon = trailingIcon
                 )
             }
         } else {
@@ -97,8 +90,7 @@ fun ExploreKindItem(
                     text = displayText,
                     isClickable = false,
                     contentColor = contentColor,
-                    trailingIcon = trailingIcon,
-                    minHeight = minHeight,
+                    trailingIcon = trailingIcon
                 )
             }
         }
@@ -111,16 +103,12 @@ private fun KindText(
     text: String,
     isClickable: Boolean,
     contentColor: androidx.compose.ui.graphics.Color = LegadoTheme.colorScheme.onSurface,
-    trailingIcon: (@Composable () -> Unit)? = null,
-    textAlign: TextAlign = TextAlign.Center,
-    minHeight: Dp = 0.dp,
+    trailingIcon: (@Composable () -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = minHeight)
-            .padding(vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+            .padding(vertical = 8.dp)
     ) {
         AppText(
             text = text,
@@ -129,7 +117,7 @@ private fun KindText(
                 .fillMaxWidth()
                 .padding(end = if (trailingIcon == null) 0.dp else 18.dp),
             style = LegadoTheme.typography.labelMediumEmphasized,
-            textAlign = textAlign,
+            textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
             maxLines = 1
         )

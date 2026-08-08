@@ -11,9 +11,9 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -45,8 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.withSave
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import io.legado.app.ui.config.coverConfig.CoverConfig
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.LocalAppUiConfiguration
 import org.koin.compose.koinInject
 import io.legado.app.model.BookCover as BookCoverModel
 
@@ -54,11 +53,8 @@ private const val SharedCoverRadiusCacheMaxSize = 256
 private const val DefaultCoverPath = "use_default_cover"
 private val sharedCoverRadiusCache = mutableStateMapOf<String, Dp>()
 
-@Composable
 internal fun usesDefaultBookCover(path: String?): Boolean {
-    return LocalAppUiConfiguration.current.cover.useDefaultCover ||
-            path.isNullOrBlank() ||
-            path == DefaultCoverPath
+    return CoverConfig.useDefaultCover || path.isNullOrBlank() || path == DefaultCoverPath
 }
 
 @Composable
@@ -80,14 +76,13 @@ fun BookCoverImage(
 ) {
     val context = LocalContext.current
     val isNight = LegadoTheme.isDark
-    val coverSettings = LocalAppUiConfiguration.current.cover
 
-    val useDefault = (!ignoreUseDefaultCover && coverSettings.useDefaultCover) ||
+    val useDefault = (!ignoreUseDefaultCover && CoverConfig.useDefaultCover) ||
             path.isNullOrBlank() ||
             path == DefaultCoverPath
     val finalPath = if (useDefault) null else path
     val defaultCoverPaths =
-        if (isNight) coverSettings.defaultCoverDark else coverSettings.defaultCover
+        if (isNight) CoverConfig.defaultCoverDark else CoverConfig.defaultCover
 
     val randomPath = remember(name, author, path, isNight, defaultCoverPaths) {
         BookCoverModel.getRandomDefaultPath(
@@ -158,7 +153,7 @@ fun BookCoverImage(
                     context = context,
                     data = finalPath,
                     sourceOrigin = sourceOrigin,
-                    loadOnlyWifi = coverSettings.loadOnlyOnWifi,
+                    loadOnlyWifi = CoverConfig.loadCoverOnlyWifi,
                     crossfade = showLoadingPlaceholder,
                     memoryCacheKey = sharedCoverKey?.let {
                         "$it:cover:${memoryCacheKey ?: finalPath}"
@@ -208,15 +203,14 @@ fun CoilBookCover(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
 ) {
-    val coverSettings = LocalAppUiConfiguration.current.cover
     val isNight = LegadoTheme.isDark
 
-    val useDefault = (!ignoreUseDefaultCover && coverSettings.useDefaultCover) ||
+    val useDefault = (!ignoreUseDefaultCover && CoverConfig.useDefaultCover) ||
             path.isNullOrBlank() ||
             path == DefaultCoverPath
     val finalPath = if (useDefault) null else path
     val defaultCoverPaths =
-        if (isNight) coverSettings.defaultCoverDark else coverSettings.defaultCover
+        if (isNight) CoverConfig.defaultCoverDark else CoverConfig.defaultCover
 
     val randomPath = remember(name, author, path, isNight, defaultCoverPaths) {
         BookCoverModel.getRandomDefaultPath(
@@ -258,7 +252,7 @@ fun CoilBookCover(
                 }
             )
             .then(
-                if (coverSettings.showShadow) {
+                if (CoverConfig.coverShowShadow) {
                     Modifier.shadow(4.dp, shape)
                 } else Modifier
             )
@@ -368,185 +362,129 @@ private fun CoverTextOverlay(
     author: String?,
     isNight: Boolean
 ) {
-    val coverSettings = LocalAppUiConfiguration.current.cover
-    val showName = if (isNight) coverSettings.showNameDark else coverSettings.showName
-    val showAuthor =
-        (if (isNight) coverSettings.showAuthorDark else coverSettings.showAuthor) && showName
+    val showName = if (isNight) CoverConfig.coverShowNameN else CoverConfig.coverShowName
+    val showAuthor = (if (isNight) CoverConfig.coverShowAuthorN else CoverConfig.coverShowAuthor) && showName
 
     if (!showName && !showAuthor) return
 
     val secondaryColor = MaterialTheme.colorScheme.secondary.toArgb()
-    val textColor = if (coverSettings.useDefaultColor) {
+    val textColor = if (CoverConfig.coverDefaultColor) {
         secondaryColor
     } else {
-        if (isNight) coverSettings.textColorDark else coverSettings.textColor
+        if (isNight) CoverConfig.coverTextColorN else CoverConfig.coverTextColor
     }
-    val shadowColor =
-        if (isNight) coverSettings.shadowColorDark else coverSettings.shadowColor
-    val configIsHorizontal = coverSettings.infoOrientation == "1"
+    val shadowColor = if (isNight) CoverConfig.coverShadowColorN else CoverConfig.coverShadowColor
+    val configIsHorizontal = CoverConfig.coverInfoOrientation == "1"
     // If text contains Latin letters, force horizontal layout
     val isHorizontal = configIsHorizontal || isLatinBasedText(name)
 
-    // Paints, StaticLayout and per-character positions are built in the cache block so they are
-    // rebuilt only when the size or the settings above change, not on every draw pass.
-    Spacer(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val viewWidth = size.width
-                val viewHeight = size.height
-                if (viewWidth <= 0f || viewHeight <= 0f) {
-                    return@drawWithCache onDrawBehind { }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val viewWidth = size.width
+        val viewHeight = size.height
+
+        drawIntoCanvas { canvas ->
+            val nativeCanvas = canvas.nativeCanvas
+
+            if (showName && !name.isNullOrBlank()) {
+                val paint = Paint().apply {
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                    typeface = Typeface.DEFAULT_BOLD
+                    textSize = viewWidth / 8f
+                    color = textColor
+                    if (CoverConfig.coverShowShadow) {
+                        setShadowLayer(4f, 2f, 2f, shadowColor)
+                    }
                 }
 
-                val namePaint = if (showName && !name.isNullOrBlank()) {
-                    Paint().apply {
-                        isAntiAlias = true
-                        textAlign = Paint.Align.CENTER
-                        typeface = Typeface.DEFAULT_BOLD
-                        textSize = viewWidth / 8f
-                        color = textColor
-                        if (coverSettings.showShadow) {
-                            setShadowLayer(4f, 2f, 2f, shadowColor)
-                        }
-                    }
-                } else null
-
-                val nameMaxWidth = (viewWidth * 0.8f).toInt().coerceAtLeast(1)
-                val nameTextPaint = if (namePaint != null && isHorizontal) {
-                    TextPaint(namePaint).apply { textAlign = Paint.Align.LEFT }
-                } else null
-                val nameLayout = if (nameTextPaint != null && name != null) {
-                    StaticLayout.Builder
-                        .obtain(name, 0, name.length, nameTextPaint, nameMaxWidth)
+                if (isHorizontal) {
+                    val maxWidth = (viewWidth * 0.8f).toInt()
+                    val textPaint = TextPaint(paint).apply { textAlign = Paint.Align.LEFT }
+                    val layout = StaticLayout.Builder
+                        .obtain(name, 0, name.length, textPaint, maxWidth)
                         .setAlignment(Layout.Alignment.ALIGN_CENTER)
                         .setMaxLines(3)
                         .setEllipsize(TextUtils.TruncateAt.END)
                         .build()
-                } else null
-                val nameLayoutX = (viewWidth - nameMaxWidth) / 2f
-                val nameLayoutY = viewHeight * 0.08f
 
-                val nameStrokePaint =
-                    if (namePaint != null && !isHorizontal && coverSettings.showStroke) {
-                        Paint(namePaint).apply {
-                            color = Color.White.toArgb()
-                            style = Paint.Style.STROKE
-                            strokeWidth = namePaint.textSize / 10
-                            clearShadowLayer()
+                    nativeCanvas.withSave {
+                        val textX = (viewWidth - maxWidth) / 2f
+                        val textY = viewHeight * 0.08f
+                        translate(textX, textY)
+                        if (CoverConfig.coverShowStroke) {
+                            textPaint.style = Paint.Style.STROKE
+                            textPaint.strokeWidth = textPaint.textSize / 12
+                            val originalColor = textPaint.color
+                            textPaint.color = Color.White.toArgb()
+                            textPaint.clearShadowLayer()
+                            layout.draw(this)
+                            textPaint.style = Paint.Style.FILL
+                            textPaint.color = originalColor
+                            if (CoverConfig.coverShowShadow) {
+                                textPaint.setShadowLayer(4f, 2f, 2f, shadowColor)
+                            }
                         }
-                    } else null
-                val nameCharDraws = if (namePaint != null && name != null && !isHorizontal) {
-                    val charHeight = namePaint.fontMetrics.let { it.bottom - it.top }
+                        layout.draw(this)
+                    }
+                } else {
                     var startX = viewWidth * 0.16f
                     var startY = viewHeight * 0.16f
-                    name.map { char ->
-                        val draw = Triple(char.toString(), startX, startY)
+                    val fm = paint.fontMetrics
+                    val charHeight = fm.bottom - fm.top
+                    name.forEach { char ->
+                        if (CoverConfig.coverShowStroke) {
+                            val strokePaint = Paint(paint).apply {
+                                color = Color.White.toArgb()
+                                style = Paint.Style.STROKE
+                                strokeWidth = paint.textSize / 10
+                                clearShadowLayer()
+                            }
+                            nativeCanvas.drawText(char.toString(), startX, startY, strokePaint)
+                        }
+                        nativeCanvas.drawText(char.toString(), startX, startY, paint)
                         startY += charHeight
                         if (startY > viewHeight * 0.8f) {
-                            startX += namePaint.textSize * 1.2f
+                            startX += paint.textSize * 1.2f
                             startY = viewHeight * 0.2f
-                        }
-                        draw
-                    }
-                } else emptyList()
-
-                val authorPaint = if (showAuthor && !author.isNullOrBlank()) {
-                    Paint().apply {
-                        isAntiAlias = true
-                        textAlign = Paint.Align.CENTER
-                        textSize = viewWidth / 12f
-                        color = textColor
-                        if (coverSettings.showShadow) {
-                            setShadowLayer(4f, 1f, 1f, shadowColor)
-                        }
-                    }
-                } else null
-
-                val authorText = if (authorPaint != null && author != null && isHorizontal) {
-                    TextUtils.ellipsize(
-                        author,
-                        TextPaint(authorPaint),
-                        viewWidth * 0.9f,
-                        TextUtils.TruncateAt.END
-                    ).toString()
-                } else null
-                val authorStrokePaint =
-                    if (authorPaint != null && isHorizontal && coverSettings.showStroke) {
-                        Paint(authorPaint).apply {
-                            color = Color.White.toArgb()
-                            style = Paint.Style.STROKE
-                            strokeWidth = authorPaint.textSize / 10
-                            clearShadowLayer()
-                        }
-                    } else null
-                val authorCharDraws = if (authorPaint != null && author != null && !isHorizontal) {
-                    val charHeight = authorPaint.fontMetrics.let { it.bottom - it.top }
-                    val startX = viewWidth * 0.84f
-                    var startY = (viewHeight * 0.16f - (author.length * charHeight))
-                        .coerceAtLeast(viewHeight * 0.2f)
-                    author.map { char ->
-                        val draw = Triple(char.toString(), startX, startY)
-                        startY += charHeight
-                        draw
-                    }
-                } else emptyList()
-
-                onDrawBehind {
-                    drawIntoCanvas { canvas ->
-                        val nativeCanvas = canvas.nativeCanvas
-
-                        if (nameLayout != null && nameTextPaint != null) {
-                            nativeCanvas.withSave {
-                                translate(nameLayoutX, nameLayoutY)
-                                if (coverSettings.showStroke) {
-                                    nameTextPaint.style = Paint.Style.STROKE
-                                    nameTextPaint.strokeWidth = nameTextPaint.textSize / 12
-                                    val originalColor = nameTextPaint.color
-                                    nameTextPaint.color = Color.White.toArgb()
-                                    nameTextPaint.clearShadowLayer()
-                                    nameLayout.draw(this)
-                                    nameTextPaint.style = Paint.Style.FILL
-                                    nameTextPaint.color = originalColor
-                                    if (coverSettings.showShadow) {
-                                        nameTextPaint.setShadowLayer(4f, 2f, 2f, shadowColor)
-                                    }
-                                }
-                                nameLayout.draw(this)
-                            }
-                        } else if (namePaint != null) {
-                            nameCharDraws.forEach { (text, x, y) ->
-                                if (nameStrokePaint != null) {
-                                    nativeCanvas.drawText(text, x, y, nameStrokePaint)
-                                }
-                                nativeCanvas.drawText(text, x, y, namePaint)
-                            }
-                        }
-
-                        if (authorPaint != null) {
-                            if (authorText != null) {
-                                if (authorStrokePaint != null) {
-                                    nativeCanvas.drawText(
-                                        authorText,
-                                        viewWidth / 2,
-                                        viewHeight * 0.75f,
-                                        authorStrokePaint
-                                    )
-                                }
-                                nativeCanvas.drawText(
-                                    authorText,
-                                    viewWidth / 2,
-                                    viewHeight * 0.75f,
-                                    authorPaint
-                                )
-                            } else {
-                                authorCharDraws.forEach { (text, x, y) ->
-                                    nativeCanvas.drawText(text, x, y, authorPaint)
-                                }
-                            }
                         }
                     }
                 }
             }
-    )
+
+            if (showAuthor && !author.isNullOrBlank()) {
+                val paint = Paint().apply {
+                    isAntiAlias = true
+                    textAlign = Paint.Align.CENTER
+                    textSize = viewWidth / 12f
+                    color = textColor
+                    if (CoverConfig.coverShowShadow) {
+                        setShadowLayer(4f, 1f, 1f, shadowColor)
+                    }
+                }
+                if (isHorizontal) {
+                    val authorText = TextUtils.ellipsize(author, TextPaint(paint), viewWidth * 0.9f, TextUtils.TruncateAt.END)
+                    if (CoverConfig.coverShowStroke) {
+                        val strokePaint = Paint(paint).apply {
+                            color = Color.White.toArgb()
+                            style = Paint.Style.STROKE
+                            strokeWidth = paint.textSize / 10
+                            clearShadowLayer()
+                        }
+                        nativeCanvas.drawText(authorText.toString(), viewWidth / 2, viewHeight * 0.75f, strokePaint)
+                    }
+                    nativeCanvas.drawText(authorText.toString(), viewWidth / 2, viewHeight * 0.75f, paint)
+                } else {
+                    val startX = viewWidth * 0.84f
+                    val fm = paint.fontMetrics
+                    val charHeight = fm.bottom - fm.top
+                    var startY = viewHeight * 0.16f - (author.length * charHeight)
+                    startY = startY.coerceAtLeast(viewHeight * 0.2f)
+                    author.forEach { char ->
+                        nativeCanvas.drawText(char.toString(), startX, startY, paint)
+                        startY += charHeight
+                    }
+                }
+            }
+        }
+    }
 }

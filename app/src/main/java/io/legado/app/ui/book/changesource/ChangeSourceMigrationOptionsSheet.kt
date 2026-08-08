@@ -27,30 +27,29 @@ fun ChangeSourceMigrationOptionsSheet(
     show: Boolean,
     title: String,
     subtitle: String? = null,
-    initialOptions: ChangeSourceMigrationOptions = ChangeSourceMigrationOptions(),
     onDismissRequest: () -> Unit,
     onConfirm: (ChangeSourceMigrationOptions) -> Unit,
 ) {
     var migrateReadingProgress by rememberSaveable(show) {
-        mutableStateOf(initialOptions.migrateReadingProgress)
+        mutableStateOf(ChangeSourceConfig.migrateReadingProgress)
     }
     var migrateGroup by rememberSaveable(show) {
-        mutableStateOf(initialOptions.migrateGroup)
+        mutableStateOf(ChangeSourceConfig.migrateGroup)
     }
     var migrateCover by rememberSaveable(show) {
-        mutableStateOf(initialOptions.migrateCover)
+        mutableStateOf(ChangeSourceConfig.migrateCover)
     }
     var migrateCategory by rememberSaveable(show) {
-        mutableStateOf(initialOptions.migrateCategory)
+        mutableStateOf(ChangeSourceConfig.migrateCategory)
     }
     var migrateRemark by rememberSaveable(show) {
-        mutableStateOf(initialOptions.migrateRemark)
+        mutableStateOf(ChangeSourceConfig.migrateRemark)
     }
     var migrateReadConfig by rememberSaveable(show) {
-        mutableStateOf(initialOptions.migrateReadConfig)
+        mutableStateOf(ChangeSourceConfig.migrateReadConfig)
     }
     var deleteDownloadedChapters by rememberSaveable(show) {
-        mutableStateOf(initialOptions.deleteDownloadedChapters)
+        mutableStateOf(ChangeSourceConfig.deleteDownloadedChapters)
     }
 
     AppModalBottomSheet(

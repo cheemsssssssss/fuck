@@ -4,7 +4,6 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
-import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.webBook.WebBook
@@ -47,11 +46,8 @@ class CacheDownloadRepository {
         chapter: BookChapter,
         onProgress: (suspend (completed: Int, total: Int) -> Unit)? = null,
     ) {
-        val content = BookHelp.getContent(book, chapter)
-            ?: throw NoStackTraceException("${book.name} ${chapter.title} 图片缓存未完成：缺少正文")
-        val failures = BookHelp.saveImages(bookSource, book, chapter, content, 1, onProgress)
-        if (!BookHelp.isChapterImageCacheComplete(book, chapter, failures)) {
-            throw NoStackTraceException("${book.name} ${chapter.title} 图片缓存未完成")
+        BookHelp.getContent(book, chapter)?.let { content ->
+            BookHelp.saveImages(bookSource, book, chapter, content, 1, onProgress)
         }
     }
 

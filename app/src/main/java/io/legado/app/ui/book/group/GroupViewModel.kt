@@ -1,24 +1,17 @@
 package io.legado.app.ui.book.group
 
 import android.app.Application
-import androidx.lifecycle.viewModelScope
 import io.legado.app.base.BaseViewModel
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.TagGroupRule
 import io.legado.app.data.repository.BookGroupRepository
 import io.legado.app.data.repository.TagGroupRuleRepository
-import io.legado.app.domain.gateway.BookGroupMutationGateway
-import io.legado.app.domain.model.BookGroupUpdate
-import io.legado.app.domain.model.NewBookGroup
-import io.legado.app.domain.model.TagGroupRuleUpdate
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import io.legado.app.domain.usecase.RemoveBookGroupAssignmentUseCase
 
 class GroupViewModel(
     application: Application,
     private val bookGroupRepository: BookGroupRepository,
-    private val bookGroupMutationGateway: BookGroupMutationGateway,
+    private val removeBookGroupAssignmentUseCase: RemoveBookGroupAssignmentUseCase
 ) : BaseViewModel(application) {
 
     private val tagGroupRuleRepository = TagGroupRuleRepository()
@@ -38,54 +31,38 @@ class GroupViewModel(
         isPrivate: Boolean,
         cover: String?,
         pattern: String? = null,
-        onError: ((Throwable) -> Unit)? = null,
-        onSuccess: () -> Unit
+        finally: () -> Unit
     ) {
-        viewModelScope.launch {
-            try {
-                bookGroupMutationGateway.addGroup(
-                    NewBookGroup(
-                        groupName = groupName,
-                        bookSort = bookSort,
-                        enableRefresh = enableRefresh,
-                        isPrivate = isPrivate,
-                        cover = cover,
-                        pattern = pattern,
-                    )
+        execute {
+            val groupId = bookGroupRepository.getUnusedId()
+            val bookGroup = BookGroup(
+                groupId = groupId,
+                groupName = groupName,
+                cover = cover,
+                bookSort = bookSort,
+                enableRefresh = enableRefresh,
+                isPrivate = isPrivate,
+                order = bookGroupRepository.getMaxOrder().plus(1)
+            )
+            bookGroupRepository.getByID(groupId) ?: removeBookGroupAssignmentUseCase.execute(groupId)
+            bookGroupRepository.insert(bookGroup)
+            if (!pattern.isNullOrBlank()) {
+                val tagRule = TagGroupRule(
+                    groupName = groupName,
+                    pattern = pattern,
+                    order = tagGroupRuleRepository.getMaxOrder()
                 )
-                onSuccess()
-            } catch (error: Throwable) {
-                currentCoroutineContext().ensureActive()
-                onError?.invoke(error)
+                tagGroupRuleRepository.insert(tagRule)
             }
-        }
-    }
-
-    fun saveGroup(
-        bookGroup: BookGroup,
-        ruleToSave: TagGroupRule?,
-        ruleToDelete: TagGroupRule?,
-        onSuccess: () -> Unit,
-        onError: (Throwable) -> Unit
-    ) {
-        viewModelScope.launch {
-            try {
-                bookGroupMutationGateway.saveGroup(
-                    bookGroup = bookGroup.toUpdate(),
-                    ruleToSave = ruleToSave?.toUpdate(),
-                    ruleIdToDelete = ruleToDelete?.id,
-                )
-                onSuccess()
-            } catch (error: Throwable) {
-                currentCoroutineContext().ensureActive()
-                onError(error)
-            }
+        }.onFinally {
+            finally()
         }
     }
 
     fun delGroup(bookGroup: BookGroup, finally: () -> Unit) {
         execute {
-            bookGroupMutationGateway.deleteGroup(bookGroup.groupId)
+            bookGroupRepository.delete(bookGroup)
+            removeBookGroupAssignmentUseCase.execute(bookGroup.groupId)
         }.onFinally {
             finally()
         }
@@ -105,7 +82,12 @@ class GroupViewModel(
 
     fun saveTagGroupRule(rule: TagGroupRule, finally: (() -> Unit)? = null) {
         execute {
-            bookGroupMutationGateway.saveTagGroupRule(rule.toUpdate())
+            val existing = tagGroupRuleRepository.getByGroupName(rule.groupName)
+            if (existing != null) {
+                tagGroupRuleRepository.update(rule.copy(id = existing.id))
+            } else {
+                tagGroupRuleRepository.insert(rule)
+            }
         }.onFinally {
             finally?.invoke()
         }
@@ -113,28 +95,10 @@ class GroupViewModel(
 
     fun deleteTagGroupRule(rule: TagGroupRule, finally: (() -> Unit)? = null) {
         execute {
-            bookGroupMutationGateway.deleteTagGroupRule(rule.id)
+            tagGroupRuleRepository.delete(rule)
         }.onFinally {
             finally?.invoke()
         }
     }
-
-    private fun BookGroup.toUpdate() = BookGroupUpdate(
-        groupId = groupId,
-        groupName = groupName,
-        cover = cover,
-        order = order,
-        enableRefresh = enableRefresh,
-        show = show,
-        bookSort = bookSort,
-        isPrivate = isPrivate,
-    )
-
-    private fun TagGroupRule.toUpdate() = TagGroupRuleUpdate(
-        id = id,
-        pattern = pattern,
-        groupName = groupName,
-        order = order,
-    )
 
 }

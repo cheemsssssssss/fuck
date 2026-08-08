@@ -3,10 +3,10 @@ package io.legado.app.model.translation
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.domain.gateway.TranslationCacheGateway
-import io.legado.app.domain.gateway.TranslationSettingsGateway
 import io.legado.app.domain.usecase.TranslateChapterUseCase
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.ui.config.translation.TranslationConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +20,6 @@ object TranslationManager : KoinComponent {
 
     private val translationCacheGateway: TranslationCacheGateway by inject()
     private val translateChapterUseCase: TranslateChapterUseCase by inject()
-    private val translationSettingsGateway: TranslationSettingsGateway by inject()
 
     /** Per-chapter task state flows: bookUrl+chapterIndex -> StateFlow (only for in-progress tasks) */
     private val _taskStateFlows =
@@ -36,7 +35,7 @@ object TranslationManager : KoinComponent {
      */
     fun getChapterTaskStateFlow(bookUrl: String, chapterIndex: Int): StateFlow<TranslationChapterState>? {
         val key = TranslationChapterKey(bookUrl, chapterIndex)
-        return _taskStateFlows[key]?.takeIf { it.value.status.isActive() }
+        return _taskStateFlows[key]?.takeIf { it.value.status == TranslationChapterStatus.Translating }
     }
 
     /**
@@ -74,7 +73,7 @@ object TranslationManager : KoinComponent {
 
         // Check if already translating
         _taskStateFlows[key]?.let { taskFlow ->
-            if (taskFlow.value.status.isActive()) {
+            if (taskFlow.value.status == TranslationChapterStatus.Translating) {
                 return taskFlow
             }
         }
@@ -90,9 +89,7 @@ object TranslationManager : KoinComponent {
         }
 
         // Create new task flow
-        val taskFlow = MutableStateFlow(
-            TranslationChapterState(key, status = TranslationChapterStatus.Translating)
-        )
+        val taskFlow = MutableStateFlow(TranslationChapterState(key, status = TranslationChapterStatus.Idle))
         _taskStateFlows[key] = taskFlow
 
         // Start translation in background
@@ -125,22 +122,7 @@ object TranslationManager : KoinComponent {
                     )
                 }
             },
-            onTranslateStarted = onTranslateStarted,
-            onThinkingChanged = { thinking ->
-                taskFlow.update { state ->
-                    if (state.status.isActive()) {
-                        state.copy(
-                            status = if (thinking) {
-                                TranslationChapterStatus.Thinking
-                            } else {
-                                TranslationChapterStatus.Translating
-                            }
-                        )
-                    } else {
-                        state
-                    }
-                }
-            },
+            onTranslateStarted = onTranslateStarted
         )
 
         result.onSuccess { content ->
@@ -159,7 +141,6 @@ object TranslationManager : KoinComponent {
                 )
             }
         }
-        _taskStateFlows.remove(key, taskFlow)
     }
 
     /**
@@ -196,10 +177,7 @@ object TranslationManager : KoinComponent {
     }
 
     private fun currentTargetLanguage(): String {
-        return translationSettingsGateway.currentSettings.targetLanguage
+        return TranslationConfig.llmTargetLanguage
     }
-
-    private fun TranslationChapterStatus.isActive(): Boolean =
-        this == TranslationChapterStatus.Translating || this == TranslationChapterStatus.Thinking
 
 }

@@ -107,7 +107,7 @@ sealed class RemoteBookSheet {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun RemoteBookRouteScreen(
+fun RemoteBookScreen(
     viewModel: RemoteBookViewModel = koinViewModel(),
     onBackClick: () -> Unit
 ) {
@@ -188,7 +188,7 @@ fun RemoteBookRouteScreen(
                         showSheet = null
                     },
                     onEdit = { showSheet = RemoteBookSheet.ServerConfig(it) },
-                    onDelete = { viewModel.dispatch(RemoteBookIntent.DeleteServer(it)) },
+                    onDelete = { viewModel.deleteServer(it) },
                     onDefault = {
                         viewModel.dispatch(RemoteBookIntent.SelectServer(AppConst.DEFAULT_WEBDAV_ID))
                         showSheet = null
@@ -200,7 +200,7 @@ fun RemoteBookRouteScreen(
                 ServerConfigSheetContent(
                     server = state.server,
                     onSave = {
-                        viewModel.dispatch(RemoteBookIntent.SaveServer(it))
+                        viewModel.saveServer(it)
                         showSheet = RemoteBookSheet.Servers
                     },
                     onCancel = { showSheet = RemoteBookSheet.Servers }
@@ -210,6 +210,8 @@ fun RemoteBookRouteScreen(
             else -> {}
         }
     }
+
+    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
 
     LaunchedEffect(viewModel) {
         viewModel.dispatch(RemoteBookIntent.Initialize)
@@ -251,37 +253,17 @@ fun RemoteBookRouteScreen(
         }
     }
 
-    RemoteBookScreen(
-        state = uiState,
-        onIntent = viewModel::dispatch,
-        onBackClick = onBackClick,
-        onOpenServers = { showSheet = RemoteBookSheet.Servers },
-        onRequestReimport = { dialogState = RemoteBookDialog.ReImport(it) },
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-fun RemoteBookScreen(
-    state: RemoteBookUiState,
-    onIntent: (RemoteBookIntent) -> Unit,
-    onBackClick: () -> Unit,
-    onOpenServers: () -> Unit,
-    onRequestReimport: (RemoteBook) -> Unit,
-) {
-    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
-
     ListScaffold(
         title = "远程书籍",
-        state = state,
+        state = uiState,
         scrollBehavior = scrollBehavior,
         onBackClick = onBackClick,
-        onSearchToggle = { onIntent(RemoteBookIntent.SearchToggle(it)) },
-        onSearchQueryChange = { onIntent(RemoteBookIntent.SearchChange(it)) },
+        onSearchToggle = { viewModel.dispatch(RemoteBookIntent.SearchToggle(it)) },
+        onSearchQueryChange = { viewModel.dispatch(RemoteBookIntent.SearchChange(it)) },
         searchPlaceholder = "搜索",
         topBarActions = {
             TopBarActionButton(
-                onClick = onOpenServers,
+                onClick = { showSheet = RemoteBookSheet.Servers },
                 imageVector = Icons.Default.Storage,
                 contentDescription = stringResource(R.string.a11y_server_list)
             )
@@ -290,11 +272,11 @@ fun RemoteBookScreen(
             RoundDropdownMenuItem(
                 text = "按名称排序",
                 onClick = {
-                    onIntent(RemoteBookIntent.SortToggle(RemoteBookSort.Name))
+                    viewModel.dispatch(RemoteBookIntent.SortToggle(RemoteBookSort.Name))
                     dismiss()
                 },
                 trailingIcon = {
-                    if (state.sortKey == RemoteBookSort.Name) {
+                    if (uiState.sortKey == RemoteBookSort.Name) {
                         Icon(Icons.Default.Check, null)
                     }
                 }
@@ -302,11 +284,11 @@ fun RemoteBookScreen(
             RoundDropdownMenuItem(
                 text = "按时间排序",
                 onClick = {
-                    onIntent(RemoteBookIntent.SortToggle(RemoteBookSort.Default))
+                    viewModel.dispatch(RemoteBookIntent.SortToggle(RemoteBookSort.Default))
                     dismiss()
                 },
                 trailingIcon = {
-                    if (state.sortKey == RemoteBookSort.Default) {
+                    if (uiState.sortKey == RemoteBookSort.Default) {
                         Icon(Icons.Default.Check, null)
                     }
                 }
@@ -314,25 +296,25 @@ fun RemoteBookScreen(
         },
         bottomContent = {
             PathNavigationBar(
-                pathNames = state.pathNames,
-                canGoBack = state.canGoBack,
-                onNavigateBack = { onIntent(RemoteBookIntent.NavigateBack) },
-                onNavigateToLevel = { onIntent(RemoteBookIntent.NavigateToLevel(it)) }
+                pathNames = uiState.pathNames,
+                canGoBack = uiState.canGoBack,
+                onNavigateBack = { viewModel.dispatch(RemoteBookIntent.NavigateBack) },
+                onNavigateToLevel = { viewModel.dispatch(RemoteBookIntent.NavigateToLevel(it)) }
             )
         },
         selectionActions = SelectionActions(
-            onClearSelection = { onIntent(RemoteBookIntent.ClearSelection) },
-            onSelectAll = { onIntent(RemoteBookIntent.SelectAll) },
-            onSelectInvert = { onIntent(RemoteBookIntent.SelectInvert) },
+            onClearSelection = { viewModel.clearSelection() },
+            onSelectAll = { viewModel.dispatch(RemoteBookIntent.SelectAll) },
+            onSelectInvert = { viewModel.dispatch(RemoteBookIntent.SelectInvert) },
             primaryAction = ActionItem(
                 text = "添加至书架",
                 icon = Icons.Default.CloudDownload,
                 onClick = {
-                    val selectedBooks = state.items
-                        .filter { it.id in state.selectedIds }
+                    val selectedBooks = uiState.items
+                        .filter { it.id in uiState.selectedIds }
                         .map { it.remoteBook }
                         .toSet()
-                    onIntent(RemoteBookIntent.AddBooks(selectedBooks))
+                    viewModel.dispatch(RemoteBookIntent.AddBooks(selectedBooks))
                 }
             ),
             secondaryActions = emptyList()
@@ -343,13 +325,13 @@ fun RemoteBookScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            isRefreshing = state.isLoading,
-            onRefresh = { onIntent(RemoteBookIntent.Refresh) },
+            isRefreshing = uiState.isLoading,
+            onRefresh = { viewModel.dispatch(RemoteBookIntent.Refresh) },
             topPadding = paddingValues.calculateTopPadding(),
             scrollBehavior = scrollBehavior
         ) {
-            if (state.items.isEmpty()) {
-                if (state.isLoading) {
+            if (uiState.items.isEmpty()) {
+                if (uiState.isLoading) {
                     AppCircularProgressIndicator(modifier = Modifier
                         .fillMaxSize()
                         .wrapContentSize(Alignment.Center))
@@ -363,20 +345,20 @@ fun RemoteBookScreen(
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(state.items, key = { it.id }) { itemUi ->
+                    items(uiState.items, key = { it.id }) { itemUi ->
                         val book = itemUi.remoteBook
                         RemoteBookItem(
                             modifier = Modifier.animateItem(),
                             book = book,
-                            isSelected = itemUi.id in state.selectedIds,
+                            isSelected = itemUi.id in uiState.selectedIds,
                             onClick = {
-                                onIntent(RemoteBookIntent.OpenItem(book))
+                                viewModel.dispatch(RemoteBookIntent.OpenItem(book))
                             },
                             onAddClick = { remoteBook ->
-                                onIntent(RemoteBookIntent.AddBooks(setOf(remoteBook)))
+                                viewModel.dispatch(RemoteBookIntent.AddBooks(setOf(remoteBook)))
                             },
                             onUpdateClick = { remoteBook ->
-                                onRequestReimport(remoteBook)
+                                dialogState = RemoteBookDialog.ReImport(remoteBook)
                             }
                         )
                     }

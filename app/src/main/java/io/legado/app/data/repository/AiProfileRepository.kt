@@ -15,7 +15,6 @@ import io.legado.app.domain.model.AiPromptTemplate
 import io.legado.app.domain.model.AiProtocol
 import io.legado.app.domain.model.AiProviderConfig
 import io.legado.app.domain.model.AiProviderDraft
-import io.legado.app.domain.model.AiReasoningLevel
 import io.legado.app.domain.model.AiTaskRuntimeOptions
 import io.legado.app.domain.model.AiTaskPresetConfig
 import io.legado.app.domain.model.AiTaskType
@@ -98,10 +97,7 @@ class AiProfileRepository(
         )
         val existingModel = aiProfileDao.getModel(modelProfileId)
         val now = System.currentTimeMillis()
-        val params = AiGenerationParams(
-            temperature = draft.temperature,
-            reasoningLevel = draft.reasoningLevel
-        )
+        val params = AiGenerationParams(temperature = draft.temperature)
         val model = AiModelProfile(
             id = modelProfileId,
             providerId = draft.providerId,
@@ -109,7 +105,7 @@ class AiProfileRepository(
             modelId = draft.modelId,
             contextWindow = draft.contextWindow,
             maxOutputTokens = draft.maxOutputTokens,
-            capabilities = mergeCapabilities(existingModel?.capabilities, draft.modelId),
+            capabilities = existingModel?.capabilities.orEmpty(),
             defaultParamsJson = GSON.toJson(params),
             enabled = existingModel?.enabled ?: true,
             sortNumber = existingModel?.sortNumber ?: 0,
@@ -136,10 +132,9 @@ class AiProfileRepository(
                 modelId = availableModel.id,
                 contextWindow = availableModel.contextWindow.takeIf { it > 0 } ?: existingModel?.contextWindow ?: 0,
                 maxOutputTokens = availableModel.maxOutputTokens.takeIf { it > 0 } ?: existingModel?.maxOutputTokens ?: 0,
-                capabilities = mergeCapabilities(existingModel?.capabilities, availableModel.id),
-                defaultParamsJson = existingModel?.defaultParamsJson ?: GSON.toJson(
-                    AiGenerationParams(reasoningLevel = AiReasoningLevel.MEDIUM)
-                ),
+                capabilities = existingModel?.capabilities?.takeIf { it.isNotBlank() }
+                    ?: AiModelRegistry.inferCapabilities(availableModel.id).joinToString(","),
+                defaultParamsJson = existingModel?.defaultParamsJson ?: GSON.toJson(AiGenerationParams()),
                 enabled = existingModel?.enabled ?: true,
                 sortNumber = existingModel?.sortNumber ?: 0,
                 createdAt = existingModel?.createdAt ?: now,
@@ -271,7 +266,7 @@ class AiProfileRepository(
                 modelId = draft.modelId,
                 contextWindow = draft.contextWindow,
                 maxOutputTokens = draft.maxOutputTokens,
-                capabilities = mergeCapabilities(existingModel?.capabilities, draft.modelId),
+                capabilities = existingModel?.capabilities.orEmpty(),
                 defaultParamsJson = GSON.toJson(params),
                 createdAt = existingModel?.createdAt ?: now,
                 updatedAt = now
@@ -410,14 +405,6 @@ class AiProfileRepository(
                 .mapKeys { it.key.toString() }
                 .mapValues { it.value.toString() }
         }.getOrDefault(emptyMap())
-    }
-
-    private fun mergeCapabilities(existing: String?, modelId: String): String {
-        return (existing.orEmpty().split(',') + AiModelRegistry.inferCapabilities(modelId))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .joinToString(",")
     }
 
     private companion object {

@@ -51,6 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.entities.RssSource
+import io.legado.app.ui.login.SourceLoginActivity
+import io.legado.app.ui.rss.source.edit.RssSourceEditActivity
+import io.legado.app.ui.rss.source.manage.RssSourceActivity
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
@@ -65,13 +68,13 @@ import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenu
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.openUrl
-import io.legado.app.utils.toastOnUi
+import io.legado.app.utils.startActivity
 import kotlinx.coroutines.flow.collectLatest
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RssRouteScreen(
+fun RssScreen(
     viewModel: RssViewModel = koinViewModel(),
     onOpenSort: (sourceUrl: String, sortUrl: String?, key: String?) -> Unit,
     onOpenRead: (
@@ -83,25 +86,22 @@ fun RssRouteScreen(
     ) -> Unit,
     onOpenRuleSub: () -> Unit,
     onOpenFavorites: () -> Unit,
-    onOpenLogin: (sourceUrl: String) -> Unit,
-    onOpenSourceEdit: (sourceUrl: String) -> Unit,
-    onOpenSourceManage: () -> Unit,
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var sourceToDeleteUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val sourceToDelete = remember(sourceToDeleteUrl, uiState.items) {
+        uiState.items.firstOrNull { it.sourceUrl == sourceToDeleteUrl }
+    }
     val currentContext by rememberUpdatedState(context)
     val currentOnOpenSort by rememberUpdatedState(onOpenSort)
     val currentOnOpenRead by rememberUpdatedState(onOpenRead)
     val currentOnOpenRuleSub by rememberUpdatedState(onOpenRuleSub)
     val currentOnOpenFavorites by rememberUpdatedState(onOpenFavorites)
-    val currentOnOpenLogin by rememberUpdatedState(onOpenLogin)
-    val currentOnOpenSourceEdit by rememberUpdatedState(onOpenSourceEdit)
-    val currentOnOpenSourceManage by rememberUpdatedState(onOpenSourceManage)
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
-                is RssEffect.ShowMessage -> currentContext.toastOnUi(effect.message)
                 is RssEffect.OpenSort -> {
                     currentOnOpenSort(effect.sourceUrl, effect.sortUrl, effect.key)
                 }
@@ -121,11 +121,16 @@ fun RssRouteScreen(
                 }
 
                 is RssEffect.OpenSourceEdit -> {
-                    currentOnOpenSourceEdit(effect.sourceUrl)
+                    currentContext.startActivity<RssSourceEditActivity> {
+                        putExtra("sourceUrl", effect.sourceUrl)
+                    }
                 }
 
                 is RssEffect.Login -> {
-                    currentOnOpenLogin(effect.sourceUrl)
+                    currentContext.startActivity<SourceLoginActivity> {
+                        putExtra("type", "rssSource")
+                        putExtra("key", effect.sourceUrl)
+                    }
                 }
 
                 RssEffect.OpenRuleSub -> {
@@ -137,41 +142,24 @@ fun RssRouteScreen(
                 }
 
                 RssEffect.OpenSourceManage -> {
-                    currentOnOpenSourceManage()
+                    currentContext.startActivity<RssSourceActivity>()
                 }
             }
         }
     }
 
-    RssScreen(
-        state = uiState,
-        onIntent = viewModel::onIntent,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun RssScreen(
-    state: RssUiState,
-    onIntent: (RssIntent) -> Unit,
-) {
-    var sourceToDeleteUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    val sourceToDelete = remember(sourceToDeleteUrl, state.items) {
-        state.items.firstOrNull { it.sourceUrl == sourceToDeleteUrl }
-    }
-
     ListScaffold(
             title = stringResource(R.string.rss),
-            state = state,
-            subtitle = state.group.ifEmpty { stringResource(R.string.all) },
+            state = uiState,
+            subtitle = uiState.group.ifEmpty { stringResource(R.string.all) },
             onBackClick = null,
-            onSearchToggle = { onIntent(RssIntent.ToggleSearch(it)) },
-            onSearchQueryChange = { onIntent(RssIntent.Search(it)) },
+            onSearchToggle = { viewModel.toggleSearchVisible(it) },
+            onSearchQueryChange = { viewModel.search(it) },
             searchPlaceholder = stringResource(R.string.search_rss_source),
             dropDownMenuContent = { dismiss ->
                 RoundDropdownMenuItem(
                     onClick = {
-                        onIntent(RssIntent.OpenSourceManage)
+                        viewModel.openSourceManage()
                         dismiss()
                     },
                     text = stringResource(R.string.rss_feed_management),
@@ -180,15 +168,15 @@ fun RssScreen(
                 RoundDropdownMenuItem(
                     text = stringResource(R.string.all),
                     onClick = {
-                        onIntent(RssIntent.SetGroup(""))
+                        viewModel.setGroup("")
                         dismiss()
                     }
                 )
-                state.groups.forEach { group ->
+                uiState.groups.forEach { group ->
                     RoundDropdownMenuItem(
                         text = group,
                         onClick = {
-                            onIntent(RssIntent.SetGroup(group))
+                            viewModel.setGroup(group)
                             dismiss()
                         }
                     )
@@ -220,7 +208,7 @@ fun RssScreen(
                                     contentDescription = ruleSubscriptionLabel
                                     role = Role.Button
                                 },
-                            onClick = { onIntent(RssIntent.OpenRuleSub) }
+                            onClick = { viewModel.openRuleSub() }
                         ) {
                             Row(
                                 modifier = Modifier
@@ -247,7 +235,7 @@ fun RssScreen(
                                     contentDescription = favoriteLabel
                                     role = Role.Button
                                 },
-                            onClick = { onIntent(RssIntent.OpenFavorites) }
+                            onClick = { viewModel.openFavorites() }
                         ) {
                             Row(
                                 modifier = Modifier
@@ -270,16 +258,16 @@ fun RssScreen(
                     }
                 }
 
-                items(state.items, key = { it.sourceUrl }) { source ->
+                items(uiState.items, key = { it.sourceUrl }) { source ->
                     RssSourceGridItem(
                         modifier = Modifier.animateItem(),
                         source = source,
-                        onClick = { onIntent(RssIntent.OpenSource(source)) },
-                        onTop = { onIntent(RssIntent.TopSource(source)) },
-                        onEdit = { onIntent(RssIntent.EditSource(source)) },
+                        onClick = { viewModel.openSource(source) },
+                        onTop = { viewModel.topSource(source) },
+                        onEdit = { viewModel.openSourceEdit(source) },
                         onDelete = { sourceToDeleteUrl = source.sourceUrl },
-                        onDisable = { onIntent(RssIntent.DisableSource(source)) },
-                        onLogin = { onIntent(RssIntent.Login(source)) }
+                        onDisable = { viewModel.disable(source) },
+                        onLogin = { viewModel.login(source) }
                     )
                 }
             }
@@ -291,7 +279,7 @@ fun RssScreen(
         title = stringResource(R.string.draw),
         confirmText = stringResource(R.string.yes),
         onConfirm = { source ->
-            onIntent(RssIntent.DeleteSource(source))
+            viewModel.del(source)
             sourceToDeleteUrl = null
         },
         dismissText = stringResource(R.string.no),

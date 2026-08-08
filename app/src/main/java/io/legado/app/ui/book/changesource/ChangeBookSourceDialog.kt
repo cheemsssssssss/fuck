@@ -13,6 +13,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.os.bundleOf
 import androidx.core.view.isInvisible
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle.State.STARTED
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -28,19 +29,20 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.databinding.DialogBookChangeSourceBinding
-import io.legado.app.domain.gateway.ChangeSourceSettingsGateway
-import io.legado.app.domain.model.settings.ChangeSourceSettings
-import io.legado.app.help.config.AppConfig
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.book.search.SearchScope
+import io.legado.app.ui.book.source.edit.BookSourceEditActivity
+import io.legado.app.ui.book.source.manage.BookSourceActivity
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.ui.widget.recycler.VerticalDivider
+import io.legado.app.utils.StartActivityContract
 import io.legado.app.utils.applyTint
 import io.legado.app.utils.dpToPx
 import io.legado.app.utils.getCompatDrawable
 import io.legado.app.utils.observeEvent
+import io.legado.app.utils.startActivity
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.transaction
 import io.legado.app.utils.viewbindingdelegate.viewBinding
@@ -51,8 +53,6 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.koin.android.ext.android.inject
-import org.koin.androidx.viewmodel.ext.android.viewModel
 
 /**
  * 换源界面
@@ -71,12 +71,11 @@ class ChangeBookSourceDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_b
     private val binding by viewBinding(DialogBookChangeSourceBinding::bind)
     private val groups = linkedSetOf<String>()
     private val callBack: CallBack? get() = activity as? CallBack
-    private val viewModel: ChangeBookSourceViewModel by viewModel()
-    private val changeSourceSettingsGateway by inject<ChangeSourceSettingsGateway>()
+    private val viewModel: ChangeBookSourceViewModel by viewModels()
     private val waitDialog by lazy { WaitDialog(requireContext()) }
     private val adapter by lazy { ChangeBookSourceAdapter(requireContext(), viewModel, this) }
     private val editSourceResult =
-        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        registerForActivityResult(StartActivityContract(BookSourceEditActivity::class.java)) {
             val origin = it.data?.getStringExtra("origin") ?: return@registerForActivityResult
             viewModel.startSearch(origin)
         }
@@ -91,10 +90,9 @@ class ChangeBookSourceDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_b
                         setMessage("${group}分组搜索结果为空,是否切换到全部分组")
                         cancelButton()
                         okButton {
-                            updateSetting({ it.copy(searchScope = "") }) {
-                                upGroupMenuName()
-                                viewModel.startSearch()
-                            }
+                            ChangeSourceConfig.searchScope = ""
+                            upGroupMenuName()
+                            viewModel.startSearch()
                         }
                     }
                 }
@@ -317,51 +315,43 @@ class ChangeBookSourceDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_b
     override fun onMenuItemClick(item: MenuItem?): Boolean {
         when (item?.itemId) {
             R.id.menu_check_author -> {
-                val enabled = !item.isChecked
-                updateSetting({ it.copy(checkAuthor = enabled) })
-                item.isChecked = enabled
-                lifecycleScope.launch { viewModel.refresh() }
+                ChangeSourceConfig.checkAuthor = !item.isChecked
+                item.isChecked = !item.isChecked
+                viewModel.refresh()
             }
 
             R.id.menu_load_info -> {
-                val enabled = !item.isChecked
-                updateSetting({ it.copy(loadInfo = enabled) })
-                item.isChecked = enabled
+                ChangeSourceConfig.loadInfo = !item.isChecked
+                item.isChecked = !item.isChecked
             }
 
             R.id.menu_load_toc -> {
-                val enabled = !item.isChecked
-                updateSetting({ it.copy(loadToc = enabled) })
-                item.isChecked = enabled
+                ChangeSourceConfig.loadToc = !item.isChecked
+                item.isChecked = !item.isChecked
             }
 
             R.id.menu_load_word_count -> {
-                val enabled = !item.isChecked
-                updateSetting({ it.copy(loadWordCount = enabled) })
-                item.isChecked = enabled
+                ChangeSourceConfig.loadWordCount = !item.isChecked
+                item.isChecked = !item.isChecked
                 viewModel.onLoadWordCountChecked(item.isChecked)
             }
 
             R.id.menu_start_stop -> viewModel.startOrStopSearch()
-            R.id.menu_source_manage -> startActivity(
-                MainActivity.createBookSourceManageIntent(requireContext())
-            )
+            R.id.menu_source_manage -> startActivity<BookSourceActivity>()
             R.id.menu_close -> dismissAllowingStateLoss()
             R.id.menu_refresh_list -> viewModel.startRefreshList()
             else -> if (item?.groupId == R.id.source_group && !item.isChecked) {
                 item.isChecked = true
-                val scope = if (item.title.toString() == getString(R.string.all_source)) {
-                    ""
+                if (item.title.toString() == getString(R.string.all_source)) {
+                    ChangeSourceConfig.searchScope = ""
                 } else {
-                    item.title.toString()
+                    ChangeSourceConfig.searchScope = item.title.toString()
                 }
-                updateSetting({ it.copy(searchScope = scope) }) {
-                    upGroupMenuName()
-                    lifecycleScope.launch(IO) {
-                        viewModel.stopSearch()
-                        if (viewModel.refresh()) {
-                            viewModel.startSearch()
-                        }
+                upGroupMenuName()
+                lifecycleScope.launch(IO) {
+                    viewModel.stopSearch()
+                    if (viewModel.refresh()) {
+                        viewModel.startSearch()
                     }
                 }
             }
@@ -427,12 +417,7 @@ class ChangeBookSourceDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_b
                 callBack?.changeTo(source, book, toc)
                 dismissAllowingStateLoss()
             } else {
-                ReadBook.book?.migrateTo(
-                    book,
-                    toc,
-                    AppConfig.replaceEnableDefault,
-                    AppConfig.chineseConverterType,
-                )
+                ReadBook.book?.migrateTo(book, toc)
                 callBack?.addToBookshelf(book, toc)
                 context?.toastOnUi(getString(R.string.book_added_to_shelf))
             }
@@ -459,9 +444,9 @@ class ChangeBookSourceDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_b
     }
 
     override fun editSource(searchBook: SearchBook) {
-        editSourceResult.launch(
-            MainActivity.createBookSourceEditIntent(requireContext(), searchBook.origin)
-        )
+        editSourceResult.launch {
+            putExtra("sourceUrl", searchBook.origin)
+        }
     }
 
     override fun disableSource(searchBook: SearchBook) {
@@ -542,16 +527,6 @@ class ChangeBookSourceDialog() : BaseBottomSheetDialogFragment(R.layout.dialog_b
             menuGroup?.title = getString(R.string.group)
         } else {
             menuGroup?.title = getString(R.string.group) + "(${searchScope.display})"
-        }
-    }
-
-    private fun updateSetting(
-        transform: (ChangeSourceSettings) -> ChangeSourceSettings,
-        afterUpdate: (() -> Unit)? = null,
-    ) {
-        lifecycleScope.launch {
-            changeSourceSettingsGateway.update(transform)
-            afterUpdate?.invoke()
         }
     }
 

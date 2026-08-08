@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.ProvideAppContentColor
-import io.legado.app.ui.theme.ProvideAppDensity
 import io.legado.app.ui.theme.ThemeResolver
 import io.legado.app.ui.theme.rememberOpaqueColorScheme
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
@@ -54,14 +53,12 @@ fun RoundDropdownMenu(
             onDismissRequest = onDismissRequest,
             popupModifier = modifier
         ) {
-            ProvideAppDensity {
-                ProvideAppContentColor(popupContentColor) {
-                    ListPopupColumn {
-                        Column(modifier = Modifier.background(popupContainerColor)) {
-                            Spacer(Modifier.height(12.dp))
-                            content(onDismissRequest)
-                            Spacer(Modifier.height(12.dp))
-                        }
+            ProvideAppContentColor(popupContentColor) {
+                ListPopupColumn {
+                    Column(modifier = Modifier.background(popupContainerColor)) {
+                        Spacer(Modifier.height(12.dp))
+                        content(onDismissRequest)
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }
@@ -78,18 +75,16 @@ fun RoundDropdownMenu(
             shadowElevation = shadowElevation,
             containerColor = popupContainerColor
         ) {
-            ProvideAppDensity {
-                MaterialExpressiveTheme(
-                    colorScheme = colorScheme,
-                    typography = Typography(),
-                    motionScheme = MotionScheme.expressive(),
-                    shapes = Shapes()
+            MaterialExpressiveTheme(
+                colorScheme = colorScheme,
+                typography = Typography(),
+                motionScheme = MotionScheme.expressive(),
+                shapes = Shapes()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(verticalSpacing)
                 ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(verticalSpacing)
-                    ) {
-                        content(onDismissRequest)
-                    }
+                    content(onDismissRequest)
                 }
             }
         }
@@ -118,19 +113,17 @@ fun RoundDropdownMenuLazy(
             onDismissRequest = onDismissRequest,
             popupModifier = modifier
         ) {
-            ProvideAppDensity {
-                ProvideAppContentColor(popupContentColor) {
-                    ListPopupColumn {
-                        LazyColumn(
-                            modifier = Modifier
-                                .background(popupContainerColor)
-                                .heightIn(max = maxHeight),
-                            verticalArrangement = Arrangement.spacedBy(verticalSpacing)
-                        ) {
-                            item { Spacer(Modifier.height(12.dp)) }
-                            content(onDismissRequest)
-                            item { Spacer(Modifier.height(12.dp)) }
-                        }
+            ProvideAppContentColor(popupContentColor) {
+                ListPopupColumn {
+                    LazyColumn(
+                        modifier = Modifier
+                            .background(popupContainerColor)
+                            .heightIn(max = maxHeight),
+                        verticalArrangement = Arrangement.spacedBy(verticalSpacing)
+                    ) {
+                        item { Spacer(Modifier.height(12.dp)) }
+                        content(onDismissRequest)
+                        item { Spacer(Modifier.height(12.dp)) }
                     }
                 }
             }
@@ -147,19 +140,17 @@ fun RoundDropdownMenuLazy(
             shadowElevation = shadowElevation,
             containerColor = popupContainerColor
         ) {
-            ProvideAppDensity {
-                MaterialExpressiveTheme(
-                    colorScheme = colorScheme,
-                    typography = Typography(),
-                    motionScheme = MotionScheme.expressive(),
-                    shapes = Shapes()
+            MaterialExpressiveTheme(
+                colorScheme = colorScheme,
+                typography = Typography(),
+                motionScheme = MotionScheme.expressive(),
+                shapes = Shapes()
+            ) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = maxHeight),
+                    verticalArrangement = Arrangement.spacedBy(verticalSpacing)
                 ) {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = maxHeight),
-                        verticalArrangement = Arrangement.spacedBy(verticalSpacing)
-                    ) {
-                        content(onDismissRequest)
-                    }
+                    content(onDismissRequest)
                 }
             }
         }

@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.ProvideAppDensity
 import io.legado.app.ui.widget.components.settingItem.TinySwitchSettingItem
 import java.time.Instant
 import java.time.LocalDate
@@ -52,73 +51,67 @@ fun SimulatedReadingSheet(
     AlertDialog(
         onDismissRequest = onDismissRequest,
         containerColor = LegadoTheme.colorScheme.surfaceContainer,
-        title = { ProvideAppDensity { Text(stringResource(R.string.simulated_reading)) } },
+        title = { Text(stringResource(R.string.simulated_reading)) },
         text = {
-            ProvideAppDensity {
-                Column {
+            Column {
+                OutlinedTextField(
+                    value = startDate.format(dateFormatter),
+                    onValueChange = {},
+                    label = { Text(stringResource(R.string.start_from)) },
+                    readOnly = true,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showDatePicker = true },
+                    enabled = false,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                TinySwitchSettingItem(
+                    title = stringResource(R.string.simulated_reading),
+                    checked = enabled,
+                    onCheckedChange = { enabled = it },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                // Start chapter + daily chapters
+                Row(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
-                        value = startDate.format(dateFormatter),
-                        onValueChange = {},
-                        label = { Text(stringResource(R.string.start_from)) },
-                        readOnly = true,
+                        value = startChapter,
+                        onValueChange = { startChapter = it },
+                        label = { Text(stringResource(R.string.start_chapter)) },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showDatePicker = true },
-                        enabled = false,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TinySwitchSettingItem(
-                        title = stringResource(R.string.simulated_reading),
-                        checked = enabled,
-                        onCheckedChange = { enabled = it },
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedTextField(
+                        value = dailyChapters,
+                        onValueChange = { dailyChapters = it },
+                        label = { Text(stringResource(R.string.daily_chapters)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    // Start chapter + daily chapters
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = startChapter,
-                            onValueChange = { startChapter = it },
-                            label = { Text(stringResource(R.string.start_chapter)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedTextField(
-                            value = dailyChapters,
-                            onValueChange = { dailyChapters = it },
-                            label = { Text(stringResource(R.string.daily_chapters)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
             }
         },
         confirmButton = {
-            ProvideAppDensity {
-                TextButton(
-                    onClick = {
-                        book.setStartDate(startDate)
-                        book.setDailyChapters(dailyChapters.toIntOrNull() ?: 0)
-                        book.setStartChapter(startChapter.toIntOrNull() ?: 0)
-                        book.setReadSimulating(enabled)
-                        book.save()
-                        onApply()
-                        onDismissRequest()
-                    },
-                ) {
-                    Text(stringResource(R.string.ok))
-                }
+            TextButton(
+                onClick = {
+                    book.setStartDate(startDate)
+                    book.setDailyChapters(dailyChapters.toIntOrNull() ?: 0)
+                    book.setStartChapter(startChapter.toIntOrNull() ?: 0)
+                    book.setReadSimulating(enabled)
+                    book.save()
+                    onApply()
+                    onDismissRequest()
+                },
+            ) {
+                Text(stringResource(R.string.ok))
             }
         },
         dismissButton = {
-            ProvideAppDensity {
-                TextButton(onClick = onDismissRequest) {
-                    Text(stringResource(R.string.cancel))
-                }
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(R.string.cancel))
             }
         },
     )

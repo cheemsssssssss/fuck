@@ -3,7 +3,6 @@ package io.legado.app.ui.widget.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,10 +21,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import io.legado.app.domain.model.settings.hasBackgroundImage
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LocalHazeState
-import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.theme.ThemeResolver
 import io.legado.app.ui.theme.responsiveHazeSource
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -48,13 +46,11 @@ fun AppScaffold(
     content: @Composable (PaddingValues) -> Unit
 ) {
     val isDark = LegadoTheme.isDark
-    val configuration = LocalAppUiConfiguration.current
-    val themeSettings = configuration.theme
-    val hasImageBg = themeSettings.hasBackgroundImage(isDark)
+    val hasImageBg = ThemeConfig.hasImageBg(isDark)
     val hazeState = remember { HazeState() }
     val composeEngine = LegadoTheme.composeEngine
     val contentDrawsBehindBars =
-        alwaysDrawBehindBars || themeSettings.enableBlur || themeSettings.enableProgressiveBlur
+        alwaysDrawBehindBars || ThemeConfig.enableBlur || ThemeConfig.enableProgressiveBlur
 
     val containerColor = if (hasImageBg) {
         Color.Transparent
@@ -69,7 +65,7 @@ fun AppScaffold(
     }
 
     CompositionLocalProvider(
-        LocalHazeState provides if (themeSettings.enableBlur) hazeState else null
+        LocalHazeState provides if (ThemeConfig.enableBlur) hazeState else null
     ) {
         when {
             ThemeResolver.isMiuixEngine(composeEngine) -> {
@@ -92,7 +88,7 @@ fun AppScaffold(
                         containerColor = miuixContainerColor,
                         contentWindowInsets = contentWindowInsets
                     ) { paddingValues ->
-                        val scaffoldPadding = if (configuration.appShell.useFloatingBottomBar) {
+                        val scaffoldPadding = if (ThemeConfig.useFloatingBottomBar) {
                             PaddingValues(top = paddingValues.calculateTopPadding())
                         } else {
                             paddingValues
@@ -106,9 +102,7 @@ fun AppScaffold(
                                 )
                                 .then(
                                     if (contentDrawsBehindBars) Modifier
-                                    else Modifier
-                                        .padding(scaffoldPadding)
-                                        .consumeWindowInsets(scaffoldPadding)
+                                    else Modifier.padding(scaffoldPadding)
                                 )
                         ) {
                             content(
@@ -136,7 +130,7 @@ fun AppScaffold(
                         contentColor = contentColor,
                         contentWindowInsets = contentWindowInsets
                     ) { paddingValues ->
-                        val scaffoldPadding = if (configuration.appShell.useFloatingBottomBar) {
+                        val scaffoldPadding = if (ThemeConfig.useFloatingBottomBar) {
                             PaddingValues(top = paddingValues.calculateTopPadding())
                         } else {
                             paddingValues
@@ -150,9 +144,7 @@ fun AppScaffold(
                                 )
                                 .then(
                                     if (contentDrawsBehindBars) Modifier
-                                    else Modifier
-                                        .padding(scaffoldPadding)
-                                        .consumeWindowInsets(scaffoldPadding)
+                                    else Modifier.padding(scaffoldPadding)
                                 )
                         ) {
                             content(
@@ -173,21 +165,16 @@ private fun BackgroundImageContent(
     isDark: Boolean,
     hazeState: HazeState
 ) {
-    val themeSettings = LocalAppUiConfiguration.current.theme
-    val hasImageBg = themeSettings.hasBackgroundImage(isDark)
-    val bgImagePath = if (isDark) {
-        themeSettings.backgroundImageDark
-    } else {
-        themeSettings.backgroundImageLight
-    }
+    val hasImageBg = ThemeConfig.hasImageBg(isDark)
+    val bgImagePath = if (isDark) ThemeConfig.bgImageDark else ThemeConfig.bgImageLight
     val blur = if (isDark) {
-        themeSettings.backgroundImageDarkBlurring
+        ThemeConfig.bgImageNBlurring
     } else {
-        themeSettings.backgroundImageBlurring
+        ThemeConfig.bgImageBlurring
     }
 
     if (hasImageBg && !bgImagePath.isNullOrBlank()) {
-        if (themeSettings.enableBlur) {
+        if (ThemeConfig.enableBlur) {
             AsyncImage(
                 model = bgImagePath,
                 contentDescription = null,

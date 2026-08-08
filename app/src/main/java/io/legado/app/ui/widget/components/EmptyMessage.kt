@@ -3,7 +3,6 @@ package io.legado.app.ui.widget.components
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -50,8 +49,7 @@ fun EmptyMessage(
         modifier = modifier
             .wrapContentSize()
             .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         AnimatedContent(
             targetState = isLoading,
@@ -73,9 +71,11 @@ fun EmptyMessage(
             }
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
         AnimatedTextLine(
             text = message,
-            style = LegadoTheme.typography.labelMediumEmphasized,
+            style = LegadoTheme.typography.labelLarge,
             textAlign = TextAlign.Center,
             maxLines = 2,
             softWrap = true,

@@ -1,59 +1,33 @@
 package io.legado.app.ui.book.searchContent
 
-import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.SearchContentHistory
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.SearchContentRepository
-import io.legado.app.domain.gateway.ThemeSettingsGateway
-import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-@Stable
-data class SearchContentUiState(
+data class SearchUiState(
     val isSearching: Boolean = false,
-    val searchResults: ImmutableList<SearchResult> = persistentListOf(),
+    val searchResults: List<SearchResult> = emptyList(),
     val durChapterIndex: Int = -1,
     val book: Book? = null,
-    val error: Throwable? = null,
-    val searchQuery: String = "",
-    val replaceEnabled: Boolean = false,
-    val regexReplace: Boolean = false,
-    val searchHistory: ImmutableList<SearchContentHistory> = persistentListOf(),
-    val historyOnlyThisBook: Boolean = true,
-    val shouldAutoScroll: Boolean = false,
-    val isEInkMode: Boolean = false,
+    val error: Throwable? = null
 )
-
-sealed interface SearchContentIntent {
-    data class UpdateQuery(val value: String) : SearchContentIntent
-    data class ToggleReplace(val enabled: Boolean) : SearchContentIntent
-    data class ToggleRegex(val enabled: Boolean) : SearchContentIntent
-    data object ToggleHistoryScope : SearchContentIntent
-    data class DeleteHistory(val history: SearchContentHistory) : SearchContentIntent
-    data object ClearHistory : SearchContentIntent
-    data object StopSearch : SearchContentIntent
-    data object MarkAutoScrollDone : SearchContentIntent
-    data class OpenResult(val result: SearchResult) : SearchContentIntent
-    data object LeaveSearch : SearchContentIntent
-}
-
-sealed interface SearchContentEffect {
-    data object NavigateBack : SearchContentEffect
-}
 
 sealed interface SearchContentState {
     data object Loading : SearchContentState
@@ -62,179 +36,194 @@ sealed interface SearchContentState {
     data class Error(val throwable: Throwable) : SearchContentState
 }
 
+
 class SearchContentViewModel(
-    private val bookUrl: String,
+    val bookUrl: String,
     initialSearchWord: String?,
     private val searchResultIndex: Int,
     private val bookRepository: BookRepository,
-    private val searchContentRepository: SearchContentRepository,
-    private val themeSettingsGateway: ThemeSettingsGateway,
+    private val searchContentRepository: SearchContentRepository
 ) : ViewModel() {
+
     private val restoredSession = if (initialSearchWord == null) {
         searchContentRepository.getLastSession(bookUrl)
-    } else null
+    } else {
+        null
+    }
 
-    private val _uiState = MutableStateFlow(
-        SearchContentUiState(
-            searchQuery = initialSearchWord ?: restoredSession?.query.orEmpty(),
-            replaceEnabled = restoredSession?.replaceEnabled ?: false,
-            regexReplace = restoredSession?.regexReplace ?: false,
-            shouldAutoScroll = searchResultIndex > 0,
-            isEInkMode = themeSettingsGateway.currentSettings.appTheme == "4",
-        )
-    )
+    private val _searchQuery = MutableStateFlow(initialSearchWord ?: restoredSession?.query.orEmpty())
+    val searchQuery = _searchQuery.asStateFlow()
+
+    private val _replaceEnabled = MutableStateFlow(restoredSession?.replaceEnabled ?: false)
+    val replaceEnabled = _replaceEnabled.asStateFlow()
+
+    private val _regexReplace = MutableStateFlow(restoredSession?.regexReplace ?: false)
+    val regexReplace = _regexReplace.asStateFlow()
+
+    private val _uiState = MutableStateFlow(SearchUiState())
     val uiState = _uiState.asStateFlow()
 
-    private val _effects = MutableSharedFlow<SearchContentEffect>(extraBufferCapacity = 16)
-    val effects = _effects.asSharedFlow()
+    private val _historyOnlyThisBook = MutableStateFlow(true)
+    val historyOnlyThisBook = _historyOnlyThisBook.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val searchHistory = combine(_historyOnlyThisBook, _uiState) { onlyThisBook, uiState ->
+        onlyThisBook to uiState.book
+    }.flatMapLatest { (onlyThisBook, book) ->
+        if (onlyThisBook && book != null) {
+            appDb.searchContentHistoryDao.getByBook(book.name, book.author)
+        } else {
+            appDb.searchContentHistoryDao.getAll()
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private var hasAutoScrolled = false
     private var searchJob: Job? = null
-    private var historyJob: Job? = null
-    private var resultOpened = false
 
     init {
         initBook()
-        viewModelScope.launch {
-            themeSettingsGateway.settings.collect { settings ->
-                _uiState.update { it.copy(isEInkMode = settings.appTheme == "4") }
-            }
-        }
-    }
-
-    fun onIntent(intent: SearchContentIntent) {
-        when (intent) {
-            is SearchContentIntent.UpdateQuery -> {
-                _uiState.update { it.copy(searchQuery = intent.value) }
-                executeSearch()
-            }
-            is SearchContentIntent.ToggleReplace -> {
-                _uiState.update { it.copy(replaceEnabled = intent.enabled) }
-                executeSearch()
-            }
-            is SearchContentIntent.ToggleRegex -> {
-                _uiState.update { it.copy(regexReplace = intent.enabled) }
-                executeSearch()
-            }
-            SearchContentIntent.ToggleHistoryScope -> {
-                _uiState.update { it.copy(historyOnlyThisBook = !it.historyOnlyThisBook) }
-                observeHistory()
-            }
-            is SearchContentIntent.DeleteHistory -> viewModelScope.launch {
-                searchContentRepository.deleteHistory(intent.history.id)
-            }
-            SearchContentIntent.ClearHistory -> viewModelScope.launch {
-                val state = _uiState.value
-                searchContentRepository.clearHistory(state.book, state.historyOnlyThisBook)
-            }
-            SearchContentIntent.StopSearch -> stopSearch()
-            SearchContentIntent.MarkAutoScrollDone ->
-                _uiState.update { it.copy(shouldAutoScroll = false) }
-            is SearchContentIntent.OpenResult -> openResult(intent.result)
-            SearchContentIntent.LeaveSearch -> leaveSearch()
-        }
     }
 
     private fun initBook() {
         viewModelScope.launch {
-            val state = _uiState.value
             val book = bookRepository.getBook(bookUrl)
             val cachedResults = searchContentRepository.getCache(
                 bookUrl,
-                state.searchQuery,
-                state.replaceEnabled,
-                state.regexReplace,
+                _searchQuery.value,
+                _replaceEnabled.value,
+                _regexReplace.value
             )
+
             _uiState.update {
                 it.copy(
-                    book = book,
+                book = book,
                     durChapterIndex = book?.durChapterIndex ?: -1,
-                    searchResults = cachedResults?.toImmutableList() ?: it.searchResults,
+                    searchResults = cachedResults ?: it.searchResults
                 )
             }
-            observeHistory()
-            if (cachedResults.isNullOrEmpty() && state.searchQuery.isNotBlank()) executeSearch()
+
+            if ((cachedResults == null || cachedResults.isEmpty()) && _searchQuery.value.isNotBlank()) {
+                executeSearch()
+            }
         }
     }
 
-    private fun observeHistory() {
-        historyJob?.cancel()
-        val state = _uiState.value
-        historyJob = viewModelScope.launch {
-            searchContentRepository.observeHistory(state.book, state.historyOnlyThisBook)
-                .collect { history ->
-                    _uiState.update { it.copy(searchHistory = history.toImmutableList()) }
-                }
-        }
+    fun onQueryChange(newQuery: String) {
+        _searchQuery.value = newQuery
+        executeSearch()
+    }
+
+    fun toggleReplace(enabled: Boolean) {
+        _replaceEnabled.value = enabled
+        executeSearch()
+    }
+
+    fun toggleRegex(enabled: Boolean) {
+        _regexReplace.value = enabled
+        executeSearch()
+    }
+
+    fun toggleHistoryScope() {
+        _historyOnlyThisBook.value = !_historyOnlyThisBook.value
     }
 
     private fun executeSearch() {
         searchJob?.cancel()
-        val state = _uiState.value
-        if (state.searchQuery.isBlank()) {
+        val query = _searchQuery.value
+        val replace = _replaceEnabled.value
+        val regex = _regexReplace.value
+
+        if (query.isBlank()) {
             searchContentRepository.clearSession(bookUrl)
-            SearchContentResult.clearResults(bookUrl)
             _uiState.update {
-                it.copy(isSearching = false, searchResults = persistentListOf(), error = null)
+                it.copy(
+                    isSearching = false,
+                    searchResults = emptyList(),
+                    error = null
+                )
             }
             return
         }
-        searchContentRepository.beginSearch(
-            bookUrl,
-            state.searchQuery,
-            state.replaceEnabled,
-            state.regexReplace,
-        )
+
+        searchContentRepository.beginSearch(bookUrl, query, replace, regex)
         searchJob = viewModelScope.launch {
-            state.book?.let { book ->
-                searchContentRepository.saveHistory(book, state.searchQuery)
-                searchContentRepository.search(
-                    book,
-                    state.searchQuery,
-                    state.replaceEnabled,
-                    state.regexReplace,
-                )
+            _uiState.value.book?.let { book ->
+                saveSearchHistory(book, query)
+                searchContentRepository
+                    .search(book, query, replace, regex)
                     .onStart { _uiState.update { it.copy(isSearching = true, error = null) } }
                     .onCompletion { _uiState.update { it.copy(isSearching = false) } }
-                    .catch { error -> _uiState.update { it.copy(isSearching = false, error = error) } }
+                    .catch { e -> _uiState.update { it.copy(isSearching = false, error = e) } }
                     .collect { results ->
-                        _uiState.update { it.copy(searchResults = results.toImmutableList()) }
+                        _uiState.update { it.copy(searchResults = results) }
                     }
             }
         }
     }
 
-    private fun stopSearch() {
+    private suspend fun saveSearchHistory(book: Book, query: String) {
+        val history = appDb.searchContentHistoryDao.get(book.name, book.author, query)
+            ?: SearchContentHistory(bookName = book.name, bookAuthor = book.author, query = query)
+        history.time = System.currentTimeMillis()
+        appDb.searchContentHistoryDao.insert(history)
+    }
+
+    fun deleteHistory(history: SearchContentHistory) {
+        viewModelScope.launch {
+            appDb.searchContentHistoryDao.delete(history.id)
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            val book = _uiState.value.book
+            if (_historyOnlyThisBook.value && book != null) {
+                appDb.searchContentHistoryDao.deleteByBook(book.name, book.author)
+            } else {
+                appDb.searchContentHistoryDao.deleteAll()
+            }
+        }
+    }
+
+    fun stopSearch() {
         searchJob?.cancel()
         _uiState.update { it.copy(isSearching = false) }
     }
 
-    private fun leaveSearch() {
+    fun leaveSearch() {
         searchJob?.cancel()
-        if (!resultOpened) SearchContentResult.clearResults(bookUrl)
+        if (_searchQuery.value.isBlank()) {
+            SearchContentResult.clearResults(bookUrl)
+        }
+        _searchQuery.value = ""
         _uiState.update {
             it.copy(
-                searchQuery = "",
                 isSearching = false,
-                searchResults = persistentListOf(),
-                error = null,
+                searchResults = emptyList(),
+                error = null
             )
         }
     }
 
-    private fun openResult(result: SearchResult) {
+    fun shouldAutoScroll(): Boolean = searchResultIndex > 0 && !hasAutoScrolled
+
+    fun markScrollDone() {
+        hasAutoScrolled = true
+    }
+
+    fun onSearchResultClick(searchResult: SearchResult): Boolean {
         stopSearch()
-        val results = _uiState.value.searchResults
-        val index = results.indexOf(result)
-        if (index < 0) return
-        resultOpened = true
+        val results = uiState.value.searchResults
+        val index = results.indexOf(searchResult)
+        if (index < 0) return false
         SearchContentResult.emitResult(
             SearchContentResult.Result(
                 bookUrl = bookUrl,
                 searchResults = results,
                 index = index,
-                query = result.query,
+                query = searchResult.query
             )
         )
-        _effects.tryEmit(SearchContentEffect.NavigateBack)
+        return true
     }
 }

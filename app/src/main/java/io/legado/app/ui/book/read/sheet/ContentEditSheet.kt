@@ -28,7 +28,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.ui.book.read.ReadBookIntent
-import io.legado.app.ui.book.read.ContentEditUiState
+import io.legado.app.ui.book.read.ReadBookUiState
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.button.series.MediumTonalButton
@@ -40,7 +40,7 @@ import io.legado.app.ui.widget.components.text.AppText
 @Composable
 fun ContentEditSheet(
     show: Boolean,
-    state: ContentEditUiState,
+    state: ReadBookUiState,
     onIntent: (ReadBookIntent) -> Unit,
     onDismissRequest: () -> Unit,
 ) {
@@ -54,21 +54,21 @@ fun ContentEditSheet(
         onIntent(ReadBookIntent.LoadContentEdit)
     }
 
-    LaunchedEffect(state.text, state.cursorOffset) {
-        if (editorState.text.toString() != state.text) {
-            editorState.setTextAndSelectAll(state.text)
+    LaunchedEffect(state.contentEditText, state.contentEditCursorOffset) {
+        if (editorState.text.toString() != state.contentEditText) {
+            editorState.setTextAndSelectAll(state.contentEditText)
             editorState.edit {
-                val offset = state.cursorOffset.coerceIn(0, length)
+                val offset = state.contentEditCursorOffset.coerceIn(0, length)
                 selection = TextRange(offset)
                 pendingLocateOffset = offset
             }
         }
     }
 
-    LaunchedEffect(show, state.loading, pendingLocateOffset, textLayoutResult) {
+    LaunchedEffect(show, state.contentEditLoading, pendingLocateOffset, textLayoutResult) {
         val layoutResult = textLayoutResult
         val locateOffset = pendingLocateOffset
-        if (!show || state.loading || layoutResult == null || locateOffset == null) {
+        if (!show || state.contentEditLoading || layoutResult == null || locateOffset == null) {
             return@LaunchedEffect
         }
         val layoutTextLength = layoutResult.layoutInput.text.length
@@ -88,7 +88,7 @@ fun ContentEditSheet(
     LaunchedEffect(editorState) {
         snapshotFlow { editorState.text.toString() }
             .collect { text ->
-                if (text != state.text) {
+                if (text != state.contentEditText) {
                     onIntent(ReadBookIntent.SetContentEditText(text))
                 }
             }
@@ -97,7 +97,7 @@ fun ContentEditSheet(
     AppModalBottomSheet(
         show = show,
         onDismissRequest = onDismissRequest,
-        title = state.title,
+        title = state.contentEditTitle,
         startAction = {
             MediumTonalButton(
                 onClick = { onIntent(ReadBookIntent.ResetContentEdit) },
@@ -111,7 +111,7 @@ fun ContentEditSheet(
                     onIntent(
                         ReadBookIntent.SaveContentEdit(
                             editorState.text.toString(),
-                            state.saveToSource,
+                            state.contentEditSaveToSource,
                         )
                     )
                     onDismissRequest()
@@ -126,7 +126,7 @@ fun ContentEditSheet(
                 .fillMaxWidth()
                 .padding(bottom = 16.dp),
         ) {
-            if (state.loading) {
+            if (state.contentEditLoading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -149,11 +149,11 @@ fun ContentEditSheet(
                 )
             }
 
-            if (state.isLocalTxt) {
+            if (state.contentEditIsLocalTxt) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AppCheckbox(
-                        checked = state.saveToSource,
+                        checked = state.contentEditSaveToSource,
                         onCheckedChange = { onIntent(ReadBookIntent.SetContentEditSaveToSource(it)) },
                     )
                     AppText(

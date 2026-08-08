@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.graphics.scale
@@ -33,12 +34,9 @@ import io.legado.app.data.entities.rule.BookInfoRule
 import io.legado.app.data.entities.rule.ContentRule
 import io.legado.app.data.entities.rule.ExploreRule
 import io.legado.app.data.entities.rule.SearchRule
+import io.legado.app.data.repository.SettingsRepository
 import io.legado.app.di.appDatabaseModule
 import io.legado.app.di.appModule
-import io.legado.app.domain.gateway.AppLocaleGateway
-import io.legado.app.domain.gateway.AppShellSettingsGateway
-import io.legado.app.domain.gateway.BackupSettingsGateway
-import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.help.AppFreezeMonitor
 import io.legado.app.help.AppWebDav
 import io.legado.app.help.CrashHandler
@@ -48,8 +46,6 @@ import io.legado.app.help.LifecycleHelp
 import io.legado.app.help.RuleBigDataHelp
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.config.AppConfigStore
-import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ThemeConfigStore
 import io.legado.app.help.config.ThemeConfigStore.applyDayNightInit
@@ -66,14 +62,11 @@ import io.legado.app.ui.book.read.page.entities.TextLine
 import io.legado.app.utils.ChineseUtils
 import io.legado.app.utils.FirebaseManager
 import io.legado.app.utils.LogUtils
+import io.legado.app.utils.defaultSharedPreferences
 import io.legado.app.utils.getPrefBoolean
 import io.legado.app.utils.getPrefString
 import io.legado.app.utils.isDebuggable
-import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import org.chromium.base.ThreadUtils
 import org.koin.android.ext.android.get
 import org.koin.android.ext.koin.androidContext
@@ -87,45 +80,16 @@ import java.util.logging.Level
 
 class App : Application(), ImageLoaderFactory {
 
+    private lateinit var oldConfig: Configuration
+
     override fun newImageLoader(): ImageLoader {
         return get()
     }
 
     override fun onCreate() {
-        // 首行初始化设置快照层：同步预加载 DataStore（触发 SP 迁移），
-        // 之后所有 getPref* 门面读取均为纯内存查找，须先于一切主题/配置读取
-        AppConfigStore.init(this)
-        // 一次性迁移：把旧版语言偏好写入 AppCompat per-app locales，之后交由
-        // autoStoreLocales 持久化。不能每次启动都执行——API 33+ 上会覆盖用户在
-        // 系统设置里选择的应用语言，API <33 上此时 AppCompat 存储尚未加载、
-        // getApplicationLocales() 恒为空，isEmpty 守卫会形同虚设
-        val legacyLanguage = if (!LocalConfig.appLocaleMigrated) {
-            LocalConfig.appLocaleMigrated = true
-            AppConfigStore.getString(PreferKey.language) ?: "auto"
-        } else null
         startKoin {
             androidContext(this@App)
             modules(appDatabaseModule, appModule)
-        }
-        AppConfig.initialize(
-            shellGateway = get(),
-            themeGateway = get(),
-            bookshelfGateway = get(),
-            otherGateway = get(),
-            backupGateway = get(),
-            cacheGateway = get(),
-            coverGateway = get(),
-            readGateway = get(),
-            aloudGateway = get(),
-            importBookGateway = get(),
-            exportGateway = get(),
-        )
-        ReadBookConfig.initialize(
-            configStore = get(),
-            readSettingsGateway = get(),
-        )
-        if (legacyLanguage != null) {
-            get<AppLocaleGateway>().migrateLegacyLanguage(legacyLanguage)
         }
         applyDayNightInit(this)
         if (getPrefString("app_theme", "0") == "12") {
@@ -166,30 +130,20 @@ class App : Application(), ImageLoaderFactory {
         if (isDebuggable) {
             ThreadUtils.setThreadAssertsDisabledForTesting(true)
         }
+        oldConfig = Configuration(resources.configuration)
         registerActivityLifecycleCallbacks(LifecycleHelp)
+        defaultSharedPreferences.registerOnSharedPreferenceChangeListener(AppConfig)
         Coroutine.async {
-            get<BackupSettingsGateway>().settings
-                .map {
-                    listOf(it.webDavUrl, it.webDavDir, it.webDavAccount, it.webDavPassword)
-                }
-                .distinctUntilChanged()
-                .collect { AppWebDav.upConfig() }
-        }
-        // themeMode 是日夜的唯一来源，除外观设置外（阅读页快捷按钮、主题包、恢复备份）
-        // 也会直接写网关。AppCompat 的夜间模式统一跟随网关，否则资源配置不变，
-        // WebView、旧 View 界面拿到的仍是切换前的深浅色。
-        Coroutine.async {
-            get<AppShellSettingsGateway>().settings
-                .map { it.themeMode }
-                .distinctUntilChanged()
-                .collect {
-                    withContext(Main) { ThemeConfigStore.initNightMode() }
-                }
+            AppWebDav.upConfig()
         }
         Coroutine.async {
             LogUtils.init(this@App)
             LogUtils.d("App", "onCreate")
             LogUtils.logDeviceInfo()
+            // 确保 DataStore 迁移后 SP 中的主题配置值未丢失
+            kotlin.runCatching {
+                get<SettingsRepository>().postMigrationSync()
+            }
             //预下载Cronet so
             Cronet.preDownload()
             createNotificationChannels()
@@ -215,7 +169,7 @@ class App : Application(), ImageLoaderFactory {
             RuleBigDataHelp.clearInvalid()
             BookHelp.clearInvalidCache()
             Backup.clearCache()
-            get<ReadStyleGateway>().clearUnusedBackgrounds()
+            ReadBookConfig.clearBgAndCache()
             ThemeConfigStore.clearBg()
             //初始化简繁转换引擎
             when (AppConfig.chineseConverterType) {
@@ -235,6 +189,15 @@ class App : Application(), ImageLoaderFactory {
             }
         }
     }
+
+//    override fun onConfigurationChanged(newConfig: Configuration) {
+//        super.onConfigurationChanged(newConfig)
+//        val diff = newConfig.diff(oldConfig)
+//        if ((diff and ActivityInfo.CONFIG_UI_MODE) != 0) {
+//            applyDayNight(this)
+//        }
+//        oldConfig = Configuration(newConfig)
+//    }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)

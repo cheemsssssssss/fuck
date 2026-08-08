@@ -76,7 +76,7 @@ private fun GroupItem(
     SettingItem(
         title = group,
         expanded = expanded,
-        cornerRadius = 12.dp,
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         onExpandChange = { expanded = it },
         trailingContent = {

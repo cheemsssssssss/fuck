@@ -6,12 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -26,8 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.theme.LocalHazeState
 import io.legado.app.ui.theme.ThemeResolver
 import io.legado.app.ui.theme.responsiveHazeEffect
@@ -38,11 +34,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
 
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalMaterial3ExpressiveApi::class,
-    ExperimentalLayoutApi::class,
-)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun GlassMediumFlexibleTopAppBar(
     title: String,
@@ -56,7 +48,6 @@ fun GlassMediumFlexibleTopAppBar(
 ) {
 
     val hazeState = LocalHazeState.current
-    val themeSettings = LocalAppUiConfiguration.current.theme
     val composeEngine = LegadoTheme.composeEngine
     val isMiuix = ThemeResolver.isMiuixEngine(composeEngine)
 
@@ -98,25 +89,19 @@ fun GlassMediumFlexibleTopAppBar(
     ) {
         when {
             isMiuix -> {
-                // Reserve constant status-bar space (ignoring visibility) instead
-                // of MiuixTopAppBar's default animating status-bar padding. This
-                // matches Material3's TopAppBar (systemBarsForVisualComponents) so
-                // the bar/content doesn't reflow down when the status bar is
-                // re-shown — e.g. returning from a reader that hid it.
                 MiuixTopAppBar(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility),
+                    modifier = Modifier,
                     title = title,
                     subtitle = subtitleText.orEmpty(),
                     navigationIcon = navigationIcon,
                     actions = actions,
                     color = Color.Transparent,
-                    defaultWindowInsetsPadding = false,
                     scrollBehavior = (scrollBehavior as? MiuixGlassScrollBehavior)?.miuixBehavior
                 )
             }
 
             else -> {
-                if (themeSettings.useFlexibleTopAppBar) {
+                if (ThemeConfig.useFlexibleTopAppBar) {
                     MediumFlexibleTopAppBar(
                         modifier = Modifier,
                         title = {
@@ -200,13 +185,12 @@ object GlassTopAppBarDefaults {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     fun defaultScrollBehavior(): GlassTopAppBarScrollBehavior {
-        val configuration = LocalAppUiConfiguration.current
-        val composeEngine = configuration.appShell.composeEngine
+        val composeEngine = ThemeConfig.composeEngine
 
         return if (ThemeResolver.isMiuixEngine(composeEngine)) {
             val miuixBehavior = MiuixScrollBehavior()
             remember(miuixBehavior) { MiuixGlassScrollBehavior(miuixBehavior) }
-        } else if (configuration.theme.useFlexibleTopAppBar) {
+        } else if (ThemeConfig.useFlexibleTopAppBar) {
             val m3Behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
             remember(m3Behavior) { M3GlassScrollBehavior(m3Behavior) }
         } else {
@@ -229,7 +213,7 @@ object GlassTopAppBarDefaults {
         val scrolledBaseColor = GlassDefaults.secondaryColorOr {
             MaterialTheme.colorScheme.surfaceContainer
         }
-        val scrolledContainerColor = if (LocalAppUiConfiguration.current.theme.enableBlur) {
+        val scrolledContainerColor = if (ThemeConfig.enableBlur) {
             scrolledBaseColor.copy(alpha = GlassDefaults.TransparentAlpha)
         } else {
             scrolledBaseColor
@@ -272,9 +256,8 @@ object GlassTopAppBarDefaults {
         return applyTopBarOpacity(baseColor)
     }
 
-    @Composable
     private fun applyTopBarOpacity(color: Color): Color {
-        val opacity = (LocalAppUiConfiguration.current.theme.topBarOpacity.coerceIn(0, 100)) / 100f
+        val opacity = (ThemeConfig.topBarOpacity.coerceIn(0, 100)) / 100f
         return color.copy(alpha = (color.alpha * opacity).coerceIn(0f, 1f))
     }
 }

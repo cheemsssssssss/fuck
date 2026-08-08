@@ -7,15 +7,10 @@ import android.webkit.URLUtil
 import androidx.lifecycle.viewModelScope
 import com.script.rhino.runScriptWithContext
 import io.legado.app.base.BaseViewModel
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.RssArticle
 import io.legado.app.data.entities.RssSource
-import io.legado.app.help.config.AppConfig
 import io.legado.app.data.entities.RssStar
-import io.legado.app.data.repository.RssArticleRepository
-import io.legado.app.data.repository.RssFavoriteRepository
-import io.legado.app.data.repository.RssRepository
-import io.legado.app.domain.gateway.AppShellSettingsGateway
-import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.TTS
 import io.legado.app.help.http.newCallResponseBody
@@ -29,9 +24,6 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
 import splitties.init.appCtx
 import kotlin.coroutines.coroutineContext
 
@@ -43,28 +35,7 @@ data class ReadRssArgs(
     val startPage: Boolean = false
 )
 
-data class ReadRssSettings(
-    val showStatusBar: Boolean = true,
-    val userAgent: String = "",
-)
-
-class ReadRssViewModel(
-    application: Application,
-    appShellSettingsGateway: AppShellSettingsGateway,
-    downloadCacheSettingsGateway: DownloadCacheSettingsGateway,
-    private val rssRepository: RssRepository,
-    private val articleRepository: RssArticleRepository,
-    private val favoriteRepository: RssFavoriteRepository,
-) : BaseViewModel(application) {
-    val settings = combine(
-        appShellSettingsGateway.settings,
-        downloadCacheSettingsGateway.settings,
-    ) { appShell, download ->
-        ReadRssSettings(
-            showStatusBar = appShell.showStatusBar,
-            userAgent = download.userAgent,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReadRssSettings())
+class ReadRssViewModel(application: Application) : BaseViewModel(application) {
     var rssSource: RssSource? = null
     var rssArticle: RssArticle? = null
     var tts: TTS? = null
@@ -97,9 +68,9 @@ class ReadRssViewModel(
 
     fun initData(args: ReadRssArgs) {
         execute {
-            rssSource = rssRepository.getByKey(args.origin)
+            rssSource = appDb.rssSourceDao.getByKey(args.origin)
             headerMap = runScriptWithContext {
-                rssSource?.getHeaderMap(AppConfig.userAgent) ?: emptyMap()
+                rssSource?.getHeaderMap() ?: emptyMap()
             }
             isStartPage = args.startPage
             if (isStartPage) {
@@ -109,9 +80,8 @@ class ReadRssViewModel(
 
             val link = args.link
             if (!link.isNullOrBlank()) {
-                _rssStarState.value = favoriteRepository.find(args.origin, link)
-                rssArticle = _rssStarState.value?.toRssArticle()
-                    ?: articleRepository.findByLink(args.origin, link)
+                _rssStarState.value = appDb.rssStarDao.get(args.origin, link)
+                rssArticle = _rssStarState.value?.toRssArticle() ?: appDb.rssArticleDao.getByLink(args.origin, link)
                 val article = rssArticle ?: return@execute
                 if (!article.description.isNullOrBlank()) {
                     _contentState.value = article.description!!
@@ -183,10 +153,10 @@ class ReadRssViewModel(
         Rss.getContent(viewModelScope, rssArticle, ruleContent, source)
             .onSuccess(IO) { body ->
                 rssArticle.description = body
-                articleRepository.insert(rssArticle)
+                appDb.rssArticleDao.insert(rssArticle)
                 _rssStarState.value?.let {
                     it.description = body
-                    favoriteRepository.insert(it)
+                    appDb.rssStarDao.insert(it)
                 }
                 _contentState.value = body
             }.onError {
@@ -213,7 +183,7 @@ class ReadRssViewModel(
     fun addFavorite() {
         execute {
             _rssStarState.value ?: rssArticle?.toStar()?.let {
-                favoriteRepository.insert(it)
+                appDb.rssStarDao.insert(it)
                 _rssStarState.value = it
             }
         }
@@ -230,7 +200,7 @@ class ReadRssViewModel(
         }
         execute {
             rssArticle?.toStar()?.let {
-                favoriteRepository.update(it)
+                appDb.rssStarDao.update(it)
                 _rssStarState.value = it
             }
         }
@@ -239,7 +209,7 @@ class ReadRssViewModel(
     fun delFavorite() {
         execute {
             _rssStarState.value?.let {
-                favoriteRepository.delete(it)
+                appDb.rssStarDao.delete(it.origin, it.link)
                 _rssStarState.value = null
             }
         }
@@ -363,7 +333,7 @@ class ReadRssViewModel(
 
     fun updateRssSourceRedirectPolicy(sourceUrl: String, redirectPolicy: String) {
         execute {
-            rssRepository.updateRedirectPolicy(sourceUrl, redirectPolicy)
+            appDb.rssSourceDao.updateRedirectPolicy(sourceUrl, redirectPolicy)
             rssSource?.redirectPolicy = redirectPolicy
         }.onError {
             appCtx.toastOnUi("保存失败: ${it.localizedMessage}")

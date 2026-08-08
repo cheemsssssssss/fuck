@@ -14,8 +14,9 @@ import kotlinx.coroutines.launch
 internal fun Modifier.bgEffectDraw(
     painter: BgEffectPainter,
     preset: BgEffectConfig.Config,
+    deviceType: DeviceType,
+    isDarkTheme: Boolean,
     surface: Color,
-    drawSurface: Boolean,
     effectBackground: Boolean,
     isFullSize: Boolean,
     playing: Boolean,
@@ -24,8 +25,9 @@ internal fun Modifier.bgEffectDraw(
 ): Modifier = this then BgEffectElement(
     painter = painter,
     preset = preset,
+    deviceType = deviceType,
+    isDarkTheme = isDarkTheme,
     surface = surface,
-    drawSurface = drawSurface,
     effectBackground = effectBackground,
     isFullSize = isFullSize,
     playing = playing,
@@ -36,8 +38,9 @@ internal fun Modifier.bgEffectDraw(
 private data class BgEffectElement(
     val painter: BgEffectPainter,
     val preset: BgEffectConfig.Config,
+    val deviceType: DeviceType,
+    val isDarkTheme: Boolean,
     val surface: Color,
-    val drawSurface: Boolean,
     val effectBackground: Boolean,
     val isFullSize: Boolean,
     val playing: Boolean,
@@ -48,8 +51,9 @@ private data class BgEffectElement(
     override fun create(): BgEffectNode = BgEffectNode(
         painter = painter,
         preset = preset,
+        deviceType = deviceType,
+        isDarkTheme = isDarkTheme,
         surface = surface,
-        drawSurface = drawSurface,
         effectBackground = effectBackground,
         isFullSize = isFullSize,
         playing = playing,
@@ -61,8 +65,9 @@ private data class BgEffectElement(
         node.update(
             painter = painter,
             preset = preset,
+            deviceType = deviceType,
+            isDarkTheme = isDarkTheme,
             surface = surface,
-            drawSurface = drawSurface,
             effectBackground = effectBackground,
             isFullSize = isFullSize,
             playing = playing,
@@ -75,8 +80,9 @@ private data class BgEffectElement(
 private class BgEffectNode(
     private var painter: BgEffectPainter,
     private var preset: BgEffectConfig.Config,
+    private var deviceType: DeviceType,
+    private var isDarkTheme: Boolean,
     private var surface: Color,
-    private var drawSurface: Boolean,
     private var effectBackground: Boolean,
     private var isFullSize: Boolean,
     private var playing: Boolean,
@@ -101,8 +107,9 @@ private class BgEffectNode(
     fun update(
         painter: BgEffectPainter,
         preset: BgEffectConfig.Config,
+        deviceType: DeviceType,
+        isDarkTheme: Boolean,
         surface: Color,
-        drawSurface: Boolean,
         effectBackground: Boolean,
         isFullSize: Boolean,
         playing: Boolean,
@@ -111,8 +118,9 @@ private class BgEffectNode(
     ) {
         this.painter = painter
         this.preset = preset
+        this.deviceType = deviceType
+        this.isDarkTheme = isDarkTheme
         this.surface = surface
-        this.drawSurface = drawSurface
         this.effectBackground = effectBackground
         this.isFullSize = isFullSize
         this.colorStage = colorStage
@@ -148,7 +156,7 @@ private class BgEffectNode(
     }
 
     override fun ContentDrawScope.draw() {
-        if (drawSurface) drawRect(surface)
+        drawRect(surface)
         if (effectBackground) {
             val alphaValue = alpha()
             if (alphaValue > 0f) {
@@ -156,7 +164,7 @@ private class BgEffectNode(
 
                 painter.updateResolution(size.width, size.height)
                 painter.updateBoundIfNeeded(drawHeight, size.height, size.width)
-                painter.updatePresetIfNeeded(preset)
+                painter.updatePresetIfNeeded(deviceType, isDarkTheme)
                 painter.updateColors(preset, colorStage())
                 painter.updateAnimTime(animTime)
                 painter.updatePointsAnim(animTime, preset)

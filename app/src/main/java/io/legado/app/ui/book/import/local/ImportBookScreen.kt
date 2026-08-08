@@ -54,6 +54,7 @@ import io.legado.app.R
 import io.legado.app.constant.AppConst
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.dialogs.selector
+import io.legado.app.ui.config.importBookConfig.ImportBookConfig
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.ActionItem
 import io.legado.app.ui.widget.components.AppPullToRefresh
@@ -236,7 +237,7 @@ private fun ImportBookContent(
 }
 
 @Composable
-fun ImportBookRouteScreen(
+fun ImportBookScreen(
     onBackClick: () -> Unit,
     viewModel: ImportBookViewModel = koinViewModel()
 ) {
@@ -245,7 +246,7 @@ fun ImportBookRouteScreen(
     var showFolderPicker by remember { mutableStateOf(false) }
     var showImportFileNameDialog by remember { mutableStateOf(false) }
     var pendingSingleAddBook by remember { mutableStateOf<ImportBook?>(null) }
-    var fileNameJs by remember { mutableStateOf("") }
+    var fileNameJs by remember { mutableStateOf(ImportBookConfig.bookImportFileName.orEmpty()) }
     var pickerTarget by remember { mutableStateOf(ImportFolderPickTarget.IMPORT_FOLDER) }
     val selectDocTree = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -259,10 +260,14 @@ fun ImportBookRouteScreen(
     }
     val handleBack = {
         when {
-            uiState.selectedIds.isNotEmpty() -> viewModel.dispatch(ImportBookIntent.ClearSelection)
+            uiState.selectedIds.isNotEmpty() -> viewModel.clearSelection()
             uiState.canGoBack -> viewModel.dispatch(ImportBookIntent.NavigateBack)
             else -> onBackClick()
         }
+    }
+
+    BackHandler(enabled = !showFolderPicker && !showImportFileNameDialog) {
+        handleBack()
     }
 
     LaunchedEffect(viewModel) {
@@ -303,123 +308,93 @@ fun ImportBookRouteScreen(
                 is ImportBookEffect.ShowToastRes -> {
                     context.toastOnUi(effect.resId)
                 }
-
-                is ImportBookEffect.ShowToast -> context.toastOnUi(effect.message)
             }
         }
     }
 
-    ImportBookScreen(
-        state = uiState,
-        onIntent = viewModel::dispatch,
-        onBackClick = handleBack,
-        showFolderPicker = showFolderPicker,
-        onShowFolderPickerChange = { showFolderPicker = it },
-        showImportFileNameDialog = showImportFileNameDialog,
-        onShowImportFileNameDialogChange = { showImportFileNameDialog = it },
-        fileNameJs = fileNameJs,
-        onFileNameJsChange = { fileNameJs = it },
-        pendingSingleAddBook = pendingSingleAddBook,
-        onPendingSingleAddBookChange = { pendingSingleAddBook = it },
-        onSelectBookFiles = {
-            selectBookFiles.launch(
-                arrayOf(
-                    "text/plain", "application/epub+zip", "application/pdf",
-                    "application/x-mobipocket-ebook", "application/vnd.amazon.ebook",
-                    "application/zip", "application/x-rar-compressed",
-                    "application/x-7z-compressed", "application/octet-stream",
-                )
-            )
-        },
-    )
-}
-
-@Composable
-fun ImportBookScreen(
-    state: ImportBookUiState,
-    onIntent: (ImportBookIntent) -> Unit,
-    onBackClick: () -> Unit,
-    showFolderPicker: Boolean,
-    onShowFolderPickerChange: (Boolean) -> Unit,
-    showImportFileNameDialog: Boolean,
-    onShowImportFileNameDialogChange: (Boolean) -> Unit,
-    fileNameJs: String,
-    onFileNameJsChange: (String) -> Unit,
-    pendingSingleAddBook: ImportBook?,
-    onPendingSingleAddBookChange: (ImportBook?) -> Unit,
-    onSelectBookFiles: () -> Unit,
-) {
-    BackHandler(enabled = !showFolderPicker && !showImportFileNameDialog) { onBackClick() }
-
     FilePickerSheet(
         show = showFolderPicker,
-        onDismissRequest = { onShowFolderPickerChange(false) },
+        onDismissRequest = { showFolderPicker = false },
         title = stringResource(R.string.select_folder),
         onSelectSysDir = {
-            onShowFolderPickerChange(false)
-            onIntent(ImportBookIntent.SelectFolderClick)
+            showFolderPicker = false
+            viewModel.dispatch(ImportBookIntent.SelectFolderClick)
         }
     )
 
     AppAlertDialog(
         show = showImportFileNameDialog,
-        onDismissRequest = { onShowImportFileNameDialogChange(false) },
+        onDismissRequest = { showImportFileNameDialog = false },
         title = stringResource(R.string.import_file_name),
         content = {
             AppText("Use js to parse file name from src, then assign name/author.")
             OutlinedTextField(
                 value = fileNameJs,
-                onValueChange = onFileNameJsChange,
+                onValueChange = { fileNameJs = it },
                 label = { AppText("js") }
             )
         },
         confirmText = stringResource(android.R.string.ok),
         onConfirm = {
-            onIntent(ImportBookIntent.SetFileNameRule(fileNameJs))
-            onShowImportFileNameDialogChange(false)
+            ImportBookConfig.bookImportFileName = fileNameJs
+            showImportFileNameDialog = false
         },
         dismissText = stringResource(android.R.string.cancel),
-        onDismiss = { onShowImportFileNameDialogChange(false) }
+        onDismiss = { showImportFileNameDialog = false }
     )
 
     pendingSingleAddBook?.let { book ->
         AppAlertDialog(
             show = true,
-            onDismissRequest = { onPendingSingleAddBookChange(null) },
+            onDismissRequest = { pendingSingleAddBook = null },
             title = stringResource(R.string.add_to_bookshelf),
             text = stringResource(R.string.check_add_bookshelf, book.name),
             confirmText = stringResource(android.R.string.ok),
             onConfirm = {
-                onIntent(ImportBookIntent.AddSingleToBookshelf(book))
-                onPendingSingleAddBookChange(null)
+                viewModel.dispatch(ImportBookIntent.AddSingleToBookshelf(book))
+                pendingSingleAddBook = null
             },
             dismissText = stringResource(android.R.string.cancel),
-            onDismiss = { onPendingSingleAddBookChange(null) }
+            onDismiss = { pendingSingleAddBook = null }
         )
     }
 
     ImportBookContent(
-        state = state,
-        onBackClick = onBackClick,
-        onSearchToggle = { onIntent(ImportBookIntent.SearchToggle(it)) },
-        onSearchQueryChange = { onIntent(ImportBookIntent.SearchQueryChange(it)) },
-        onSelectFolder = { onShowFolderPickerChange(true) },
-        onSelectBookFiles = onSelectBookFiles,
-        onScanFolder = { onIntent(ImportBookIntent.ScanFolder) },
-        onImportFileName = {
-            onFileNameJsChange(state.fileNameRule)
-            onShowImportFileNameDialogChange(true)
+        state = uiState,
+        onBackClick = handleBack,
+        onSearchToggle = { viewModel.dispatch(ImportBookIntent.SearchToggle(it)) },
+        onSearchQueryChange = { viewModel.dispatch(ImportBookIntent.SearchQueryChange(it)) },
+        onSelectFolder = { showFolderPicker = true },
+        onSelectBookFiles = {
+            selectBookFiles.launch(
+                arrayOf(
+                    "text/plain",
+                    "application/epub+zip",
+                    "application/pdf",
+                    "application/x-mobipocket-ebook",
+                    "application/vnd.amazon.ebook",
+                    "application/zip",
+                    "application/x-rar-compressed",
+                    "application/x-7z-compressed",
+                    "application/octet-stream"
+                )
+            )
         },
-        onSortChange = { onIntent(ImportBookIntent.SortChange(it)) },
-        onNavigateBack = { onIntent(ImportBookIntent.NavigateBack) },
-        onNavigateToLevel = { onIntent(ImportBookIntent.NavigateToLevel(it)) },
-        onSelectAll = { onIntent(ImportBookIntent.SelectAll) },
-        onClearSelection = { onIntent(ImportBookIntent.ClearSelection) },
-        onSelectInvert = { onIntent(ImportBookIntent.SelectInvert) },
-        onAddToBookshelf = { onIntent(ImportBookIntent.AddToBookshelf) },
-        onItemAddToBookshelf = onPendingSingleAddBookChange,
-        onDeleteSelection = { onIntent(ImportBookIntent.DeleteSelection) },
-        onItemClick = { onIntent(ImportBookIntent.ItemClick(it)) }
+        onScanFolder = { viewModel.dispatch(ImportBookIntent.ScanFolder) },
+        onImportFileName = {
+            fileNameJs = ImportBookConfig.bookImportFileName.orEmpty()
+            showImportFileNameDialog = true
+        },
+        onSortChange = { viewModel.dispatch(ImportBookIntent.SortChange(it)) },
+        onNavigateBack = { viewModel.dispatch(ImportBookIntent.NavigateBack) },
+        onNavigateToLevel = { viewModel.dispatch(ImportBookIntent.NavigateToLevel(it)) },
+        onSelectAll = { viewModel.dispatch(ImportBookIntent.SelectAll) },
+        onClearSelection = { viewModel.clearSelection() },
+        onSelectInvert = { viewModel.dispatch(ImportBookIntent.SelectInvert) },
+        onAddToBookshelf = { viewModel.dispatch(ImportBookIntent.AddToBookshelf) },
+        onItemAddToBookshelf = { pendingSingleAddBook = it },
+        onDeleteSelection = { viewModel.dispatch(ImportBookIntent.DeleteSelection) },
+        onItemClick = { viewModel.dispatch(ImportBookIntent.ItemClick(it)) }
     )
 }
 

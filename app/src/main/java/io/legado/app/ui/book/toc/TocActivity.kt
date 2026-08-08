@@ -17,9 +17,7 @@ class TocActivity : BaseComposeActivity() {
     override fun Content() {
         val context = LocalContext.current
 
-        TocRouteScreen(
-            bookUrl = intent.getStringExtra("bookUrl"),
-            initialPage = intent.getIntExtra("initialPage", 0),
+        TocScreen(
             onBackClick = { finish() },
             onChapterClick = { index ->
                 val data = Intent().apply {

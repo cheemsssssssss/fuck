@@ -1,20 +1,24 @@
 package io.legado.app.ui.config.themeManage
 
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -22,20 +26,26 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.help.config.SavedTheme
-import io.legado.app.ui.theme.LegadoTheme
+import io.legado.app.help.config.ThemePackageManager
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.AppTextField
-import io.legado.app.ui.widget.components.SearchBar
 import io.legado.app.ui.widget.components.SplicedColumnGroup
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
@@ -45,19 +55,100 @@ import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
+import io.legado.app.utils.restart
+import io.legado.app.utils.toastOnUi
+import kotlinx.coroutines.flow.collectLatest
+import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemeManageScreen(
-    state: ThemeManageUiState,
-    onIntent: (ThemeManageIntent) -> Unit,
     onBackClick: () -> Unit,
+    viewModel: ThemeManageViewModel = koinViewModel(),
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
+    val context = LocalContext.current
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var newThemeName by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<SavedTheme?>(null) }
+    var applyTarget by remember { mutableStateOf<SavedTheme?>(null) }
+    var exportTarget by remember { mutableStateOf<SavedTheme?>(null) }
+    var editTarget by remember { mutableStateOf<SavedTheme?>(null) }
+    var showRestartDialog by remember { mutableStateOf(false) }
     val savedThemes = state.savedThemes
-    val filteredSavedThemes = remember(savedThemes, state.searchQuery) {
-        savedThemes.filter { theme ->
-            theme.name.contains(state.searchQuery, ignoreCase = true)
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        uri?.let {
+            val target = exportTarget
+            exportTarget = null
+            viewModel.onIntent(
+                ThemeManageIntent.ExportPackage(
+                    uri = it.toString(),
+                    themeName = target?.name,
+                    themeData = target?.data,
+                    savedTheme = target,
+                )
+            )
+        }
+    }
+
+    val importPackageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            viewModel.onIntent(ThemeManageIntent.ImportPackage(it.toString()))
+        }
+    }
+
+    val importLegacyLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let {
+            viewModel.onIntent(ThemeManageIntent.ImportLegacyJson(it.toString()))
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.effects.collectLatest { effect ->
+            when (effect) {
+                ThemeManageEffect.RestartRequired -> {
+                    showRestartDialog = true
+                }
+
+                is ThemeManageEffect.LegacyMigrationFinished -> {
+                    val message = if (effect.failedCount == 0) {
+                        context.getString(
+                            R.string.theme_manage_migrate_success,
+                            effect.migratedCount,
+                        )
+                    } else {
+                        context.getString(
+                            R.string.theme_manage_migrate_partial,
+                            effect.migratedCount,
+                            effect.failedCount,
+                        )
+                    }
+                    context.toastOnUi(message)
+                }
+
+                is ThemeManageEffect.ShowResult -> {
+                    val message = buildString {
+                        append(context.getString(effect.messageRes))
+                        effect.detail?.takeIf(String::isNotBlank)?.let {
+                            append('\n')
+                            append(it)
+                        }
+                    }
+                    context.toastOnUi(message)
+                    if (effect.restartRequired) {
+                        showRestartDialog = true
+                    }
+                }
+            }
         }
     }
 
@@ -73,35 +164,52 @@ fun ThemeManageScreen(
             )
         }
     ) { paddingValues ->
-        LazyColumn(
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
             contentPadding = adaptiveContentPadding(
                 top = paddingValues.calculateTopPadding(),
                 bottom = 120.dp
             ),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 SplicedColumnGroup {
                     ClickableSettingItem(
                         title = stringResource(R.string.theme_manage_save_current),
                         description = stringResource(R.string.theme_manage_save_current_summary),
-                        onClick = { onIntent(ThemeManageIntent.OpenSaveDialog) }
+                        onClick = {
+                            newThemeName = ""
+                            showSaveDialog = true
+                        }
                     )
                     ClickableSettingItem(
                         title = stringResource(R.string.theme_manage_export_current),
                         description = stringResource(R.string.theme_manage_export_current_summary),
-                        onClick = { onIntent(ThemeManageIntent.RequestExport()) }
+                        onClick = {
+                            exportTarget = null
+                            exportLauncher.launch(
+                                "materado_theme_${System.currentTimeMillis()}." +
+                                    ThemePackageManager.FILE_EXTENSION
+                            )
+                        }
                     )
                     ClickableSettingItem(
                         title = stringResource(R.string.theme_manage_import_package),
                         description = stringResource(R.string.theme_manage_import_package_summary),
-                        onClick = { onIntent(ThemeManageIntent.RequestImportPackage) }
+                        onClick = {
+                            importPackageLauncher.launch(
+                                arrayOf("application/zip", "application/octet-stream")
+                            )
+                        }
                     )
                     ClickableSettingItem(
                         title = stringResource(R.string.theme_manage_import_config),
                         description = stringResource(R.string.theme_manage_import_config_summary),
-                        onClick = { onIntent(ThemeManageIntent.RequestImportLegacyJson) }
+                        onClick = {
+                            importLegacyLauncher.launch(arrayOf("application/json", "text/json"))
+                        }
                     )
                     if (state.hasLegacyThemes) {
                         ClickableSettingItem(
@@ -110,7 +218,7 @@ fun ThemeManageScreen(
                                 R.string.theme_manage_migrate_legacy_summary
                             ),
                             onClick = {
-                                onIntent(ThemeManageIntent.MigrateLegacyThemes)
+                                viewModel.onIntent(ThemeManageIntent.MigrateLegacyThemes)
                             }
                         )
                     }
@@ -118,18 +226,7 @@ fun ThemeManageScreen(
             }
 
             if (savedThemes.isNotEmpty()) {
-                item {
-                    SearchBar(
-                        query = state.searchQuery,
-                        onQueryChange = {
-                            onIntent(ThemeManageIntent.UpdateSearchQuery(it))
-                        },
-                        placeholder = stringResource(R.string.search_placeholder),
-                        autoFocus = false,
-                    )
-                }
-
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     AppText(
                         text = stringResource(R.string.theme_manage_saved_themes),
                         style = MaterialTheme.typography.titleSmall,
@@ -138,38 +235,61 @@ fun ThemeManageScreen(
                     )
                 }
 
-                items(filteredSavedThemes, key = { it.name }) { theme ->
+                items(savedThemes, key = { it.name }) { theme ->
                     SavedThemeItem(
                         theme = theme,
-                        onApply = { onIntent(ThemeManageIntent.OpenApplyDialog(theme)) },
-                        onEdit = { onIntent(ThemeManageIntent.OpenEditSheet(theme)) },
-                        onExport = { onIntent(ThemeManageIntent.RequestExport(theme)) },
-                        onDelete = { onIntent(ThemeManageIntent.OpenDeleteDialog(theme)) }
+                        onApply = { applyTarget = theme },
+                        onEdit = { editTarget = theme },
+                        onExport = {
+                            exportTarget = theme
+                            exportLauncher.launch(
+                                "${theme.name}.${ThemePackageManager.FILE_EXTENSION}"
+                            )
+                        },
+                        onDelete = { deleteTarget = theme }
                     )
                 }
             }
         }
     }
 
+    // Restart dialog
+    AppAlertDialog(
+        show = showRestartDialog,
+        onDismissRequest = { showRestartDialog = false },
+        title = stringResource(R.string.restart_required_message),
+        onConfirm = {
+            showRestartDialog = false
+            Handler(Looper.getMainLooper()).postDelayed({
+                context.restart()
+            }, 100)
+        },
+        confirmText = stringResource(R.string.ok),
+        onDismiss = {
+            showRestartDialog = false
+            context.toastOnUi(R.string.restart_later_message)
+        },
+        dismissText = stringResource(R.string.cancel)
+    )
+
     // Save theme dialog
     AppAlertDialog(
-        show = state.dialog is ThemeManageDialog.Save,
-        onDismissRequest = { onIntent(ThemeManageIntent.DismissDialog) },
+        show = showSaveDialog,
+        onDismissRequest = { showSaveDialog = false },
         title = stringResource(R.string.theme_manage_save_theme),
         confirmText = stringResource(R.string.theme_manage_save),
         onConfirm = {
-            val name = (state.dialog as? ThemeManageDialog.Save)?.name.orEmpty()
-            if (name.isNotBlank()) {
-                onIntent(ThemeManageIntent.SaveTheme(name))
-                onIntent(ThemeManageIntent.DismissDialog)
+            if (newThemeName.isNotBlank()) {
+                viewModel.onIntent(ThemeManageIntent.SaveTheme(newThemeName))
+                showSaveDialog = false
             }
         },
         dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(ThemeManageIntent.DismissDialog) },
+        onDismiss = { showSaveDialog = false },
         content = {
             AppTextField(
-                value = (state.dialog as? ThemeManageDialog.Save)?.name.orEmpty(),
-                onValueChange = { onIntent(ThemeManageIntent.UpdateSaveName(it)) },
+                value = newThemeName,
+                onValueChange = { newThemeName = it },
                 placeholder = { AppText(text = stringResource(R.string.theme_manage_name_hint)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -179,59 +299,53 @@ fun ThemeManageScreen(
 
     // Apply theme dialog
     AppAlertDialog(
-        show = state.dialog is ThemeManageDialog.Apply,
-        onDismissRequest = { onIntent(ThemeManageIntent.DismissDialog) },
+        show = applyTarget != null,
+        onDismissRequest = { applyTarget = null },
         title = stringResource(R.string.theme_manage_apply_theme),
         confirmText = stringResource(R.string.theme_manage_apply),
         onConfirm = {
-            (state.dialog as? ThemeManageDialog.Apply)?.theme?.let { theme ->
-                onIntent(ThemeManageIntent.ApplySavedTheme(theme))
+            applyTarget?.let { theme ->
+                viewModel.onIntent(ThemeManageIntent.ApplySavedTheme(theme))
             }
-            onIntent(ThemeManageIntent.DismissDialog)
+            applyTarget = null
         },
         dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(ThemeManageIntent.DismissDialog) },
-        text = stringResource(
-            R.string.theme_manage_apply_message,
-            (state.dialog as? ThemeManageDialog.Apply)?.theme?.name.orEmpty(),
-        )
+        onDismiss = { applyTarget = null },
+        text = stringResource(R.string.theme_manage_apply_message, applyTarget?.name.orEmpty())
     )
 
     // Delete theme dialog
     AppAlertDialog(
-        show = state.dialog is ThemeManageDialog.Delete,
-        onDismissRequest = { onIntent(ThemeManageIntent.DismissDialog) },
+        show = deleteTarget != null,
+        onDismissRequest = { deleteTarget = null },
         title = stringResource(R.string.theme_manage_delete_theme),
         confirmText = stringResource(R.string.delete),
         onConfirm = {
-            (state.dialog as? ThemeManageDialog.Delete)?.theme?.let { theme ->
-                onIntent(ThemeManageIntent.DeleteSavedTheme(theme))
+            deleteTarget?.let { theme ->
+                viewModel.onIntent(ThemeManageIntent.DeleteSavedTheme(theme))
             }
-            onIntent(ThemeManageIntent.DismissDialog)
+            deleteTarget = null
         },
         dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(ThemeManageIntent.DismissDialog) },
-        text = stringResource(
-            R.string.theme_manage_delete_message,
-            (state.dialog as? ThemeManageDialog.Delete)?.theme?.name.orEmpty(),
-        )
+        onDismiss = { deleteTarget = null },
+        text = stringResource(R.string.theme_manage_delete_message, deleteTarget?.name.orEmpty())
     )
 
     // Edit theme sheet
     EditThemeSheet(
-        show = state.dialog is ThemeManageDialog.Edit,
-        themeData = (state.dialog as? ThemeManageDialog.Edit)?.theme?.data,
-        themeName = (state.dialog as? ThemeManageDialog.Edit)?.theme?.name.orEmpty(),
-        onDismissRequest = { onIntent(ThemeManageIntent.DismissDialog) },
+        show = editTarget != null,
+        themeData = editTarget?.data,
+        themeName = editTarget?.name ?: "",
+        onDismissRequest = { editTarget = null },
         onSave = { newName, newData ->
-            onIntent(
+            viewModel.onIntent(
                 ThemeManageIntent.SaveTheme(
                     name = newName,
                     data = newData,
-                    replacedTheme = (state.dialog as? ThemeManageDialog.Edit)?.theme,
+                    replacedTheme = editTarget,
                 )
             )
-            onIntent(ThemeManageIntent.DismissDialog)
+            editTarget = null
         }
     )
 }
@@ -244,88 +358,149 @@ private fun SavedThemeItem(
     onExport: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val data = theme.data
-    val lightPrimary = data.themeColor.takeIf { it != 0 }?.let(::Color)
-        ?: data.cPrimary.takeIf { it != 0 }?.let(::Color)
-        ?: MaterialTheme.colorScheme.primary
-    val darkPrimary = data.themeColorNight.takeIf { it != 0 }?.let(::Color)
-        ?: data.cNPrimary.takeIf { it != 0 }?.let(::Color)
-        ?: lightPrimary
-    val lightSecondary = data.secondaryThemeColor.takeIf { it != 0 }?.let(::Color)
-        ?: lightPrimary
-    val darkSecondary = data.secondaryThemeColorNight.takeIf { it != 0 }?.let(::Color)
-        ?: lightSecondary
-    val lightSurface = data.themeBackgroundColor.takeIf { it != 0 }?.let(::Color)
-        ?: Color(0xFFF7F2FA)
-    val darkSurface = data.themeBackgroundColorNight.takeIf { it != 0 }?.let(::Color)
-        ?: if (data.enableDeepPersonalization && data.themeBackgroundColor != 0) {
-            Color(data.themeBackgroundColor)
-        } else if (data.isPureBlack) {
-            Color.Black
-        } else {
-            Color(0xFF1C1B1F)
-        }
-
     GlassCard(
         onClick = onApply,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.fillMaxWidth()
         ) {
+            val lightPrimary = if (theme.data.themeColor != 0) Color(theme.data.themeColor)
+            else if (theme.data.cPrimary != 0) Color(theme.data.cPrimary)
+            else MaterialTheme.colorScheme.primary
+
+            val darkPrimary = if (theme.data.themeColorNight != 0) {
+                Color(theme.data.themeColorNight)
+            } else if (theme.data.cNPrimary != 0) {
+                Color(theme.data.cNPrimary)
+            } else {
+                lightPrimary
+            }
+
+            val lightBg = if (theme.data.themeBackgroundColor != 0) Color(theme.data.themeBackgroundColor)
+            else Color(0xFFF7F2FA)
+
+            val darkBg = if (theme.data.themeBackgroundColorNight != 0) {
+                Color(theme.data.themeBackgroundColorNight)
+            } else if (theme.data.enableDeepPersonalization &&
+                theme.data.themeBackgroundColor != 0
+            ) {
+                Color(theme.data.themeBackgroundColor)
+            } else if (theme.data.isPureBlack) {
+                Color.Black
+            } else {
+                Color(0xFF1C1B1F)
+            }
+
+            // 预览区域
             Column(
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.4f)
+            ) {
+                // 日间行
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(lightBg)
+                ) {
+                    AppText(
+                        text = stringResource(R.string.theme_manage_preview_day),
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = if (theme.data.primaryTextColor != 0) Color(theme.data.primaryTextColor).copy(alpha = 0.6f)
+                        else Color.Black.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 12.dp)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 16.dp)
+                            .size(28.dp)
+                            .shadow(
+                                elevation = 6.dp,
+                                shape = RoundedCornerShape(6.dp),
+                                ambientColor = lightPrimary,
+                                spotColor = lightPrimary
+                            )
+                            .background(lightPrimary, RoundedCornerShape(6.dp))
+                    )
+                }
+
+                // 夜间行
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(darkBg)
+                ) {
+                    AppText(
+                        text = stringResource(R.string.theme_manage_preview_night),
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                        color = if (theme.data.primaryTextColorNight != 0) {
+                            Color(theme.data.primaryTextColorNight).copy(alpha = 0.6f)
+                        } else if (theme.data.enableDeepPersonalization &&
+                            theme.data.primaryTextColor != 0
+                        ) {
+                            Color(theme.data.primaryTextColor).copy(alpha = 0.6f)
+                        } else {
+                            Color.White.copy(alpha = 0.5f)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 12.dp)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 16.dp)
+                            .size(28.dp)
+                            .shadow(
+                                elevation = 6.dp,
+                                shape = RoundedCornerShape(6.dp),
+                                ambientColor = darkPrimary,
+                                spotColor = darkPrimary
+                            )
+                            .background(darkPrimary, RoundedCornerShape(6.dp))
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 AppText(
                     text = theme.name,
-                    style = LegadoTheme.typography.titleSmallEmphasized,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1
                 )
+
                 Row(
-                    modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ThemeColorGroup(lightPrimary, lightSecondary, lightSurface)
-                    Spacer(Modifier.width(8.dp))
-                    ThemeColorGroup(darkPrimary, darkSecondary, darkSurface)
+                    SmallPlainButton(
+                        onClick = onEdit,
+            icon = Icons.Default.Edit,
+            contentDescription = stringResource(R.string.edit)
+                    )
+                    SmallPlainButton(
+                        onClick = onExport,
+            icon = Icons.Default.Share,
+            contentDescription = stringResource(R.string.share)
+                    )
+                    SmallPlainButton(
+                        onClick = onDelete,
+            icon = Icons.Default.Delete,
+            contentDescription = stringResource(R.string.delete)
+                    )
                 }
             }
-            SmallPlainButton(
-                onClick = onEdit,
-                icon = Icons.Default.Edit,
-                contentDescription = stringResource(R.string.edit)
-            )
-            SmallPlainButton(
-                onClick = onExport,
-                icon = Icons.Default.Share,
-                contentDescription = stringResource(R.string.share)
-            )
-            SmallPlainButton(
-                onClick = onDelete,
-                icon = Icons.Default.Delete,
-                contentDescription = stringResource(R.string.delete)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ThemeColorGroup(
-    primary: Color,
-    secondary: Color,
-    surface: Color,
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(primary, secondary, surface).forEach { color ->
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .background(color, CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-            )
         }
     }
 }

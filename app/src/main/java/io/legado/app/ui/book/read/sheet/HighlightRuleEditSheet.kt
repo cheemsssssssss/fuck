@@ -1,19 +1,14 @@
 package io.legado.app.ui.book.read.sheet
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
@@ -54,13 +48,13 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.data.repository.ReadSettingsRepository
 import io.legado.app.data.repository.configNames
 import io.legado.app.data.repository.toJsonArray
+import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.FontFolderState
 import io.legado.app.ui.widget.components.FontSelectSheet
 import io.legado.app.ui.widget.components.SectionTitle
 import io.legado.app.ui.widget.components.card.NormalCard
-import io.legado.app.ui.widget.components.button.series.MediumTonalButton
 import io.legado.app.ui.widget.components.dialog.ColorPickerSheet
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.settingItem.TinyClickableSettingItem
@@ -80,7 +74,6 @@ import java.io.File
 fun HighlightRuleEditSheet(
     show: Boolean,
     rule: HighlightRule?,
-    allConfigNames: List<String>,
     onDismissRequest: () -> Unit,
     onSave: (HighlightRule) -> Unit,
 ) {
@@ -129,19 +122,8 @@ fun HighlightRuleEditSheet(
     var bgImageScale by remember(show, rule) { mutableFloatStateOf(initial.bgImageScale) }
     var hasBgImage by remember(show, rule) { mutableStateOf(initial.bgImage?.isNotBlank() == true) }
 
-    // Font weight state
-    var fontWeight by remember(show, rule) { mutableIntStateOf(initial.fontWeight) }
-    var isItalic by remember(show, rule) { mutableStateOf(initial.isItalic) }
-    var fontSizeOffset by remember(show, rule) { mutableIntStateOf(initial.fontSizeOffset) }
-
-    // Nine-slice state
-    var npLeft by remember(show, rule) { mutableFloatStateOf(initial.npLeft) }
-    var npRight by remember(show, rule) { mutableFloatStateOf(initial.npRight) }
-    var npTop by remember(show, rule) { mutableFloatStateOf(initial.npTop) }
-    var npBottom by remember(show, rule) { mutableFloatStateOf(initial.npBottom) }
-    var showNinePatchEditor by remember(show, rule) { mutableStateOf(false) }
-
     // Config binding state — empty set = global (applies to all configs)
+    val allConfigNames = remember { ReadBookConfig.configList.map { it.name }.filter { it.isNotBlank() } }
     var configNames by remember(show, rule) {
         mutableStateOf(initial.configName.orEmpty().configNames().toSet())
     }
@@ -159,9 +141,9 @@ fun HighlightRuleEditSheet(
     // Validation
     var patternError by remember(show, rule) { mutableStateOf<String?>(null) }
 
-    // File picker for background images (uses OpenDocument to avoid MediaStore transcoding)
+    // System photo picker, with the contract's built-in fallback on older devices.
     val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
+        ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
             coroutineScope.launch {
@@ -214,50 +196,44 @@ fun HighlightRuleEditSheet(
         onDismissRequest = onDismissRequest,
         title = stringResource(titleRes),
         endAction = {
-            MediumTonalButton(
-                onClick = {
-                    if (pattern.isNotBlank()) {
-                        val result = runCatching { Regex(pattern) }
-                        if (result.isFailure) {
-                            patternError = result.exceptionOrNull()?.message
-                            return@MediumTonalButton
-                        }
+            androidx.compose.material3.IconButton(onClick = {
+                if (pattern.isNotBlank()) {
+                    val result = runCatching { Regex(pattern) }
+                    if (result.isFailure) {
+                        patternError = result.exceptionOrNull()?.message
+                        return@IconButton
                     }
-                    patternError = null
-                    onSave(
-                        HighlightRule(
-                            id = initial.id,
-                            name = name,
-                            pattern = pattern,
-                            sampleText = sampleText,
-                            targetScope = targetScope,
-                            enabled = enabled,
-                            position = initial.position,
-                            textColor = if (hasTextColor) textColor else null,
-                            bgColor = if (hasBgColor) bgColor else null,
-                            underlineMode = if (hasUnderline) underlineMode else 0,
-                            underlineColor = if (hasUnderlineColor && hasUnderline) underlineColor else null,
-                            underlineWidth = underlineWidth,
-                            underlineOffset = underlineOffset,
-                            underlineSvgPath = underlineSvgPath.ifBlank { null },
-                            bgImage = if (hasBgImage) bgImage.ifBlank { null } else null,
-                            bgImageFit = bgImageFit,
-                            bgImageScale = bgImageScale,
-                            configName = if (configNames.isEmpty()) null else configNames.toList().toJsonArray(),
-                            fontPath = if (hasFont) fontPath.ifBlank { null } else null,
-                            fontWeight = fontWeight,
-                            isItalic = isItalic,
-                            fontSizeOffset = fontSizeOffset,
-                            npLeft = npLeft,
-                            npRight = npRight,
-                            npTop = npTop,
-                            npBottom = npBottom,
-                        )
+                }
+                patternError = null
+                onSave(
+                    HighlightRule(
+                        id = initial.id,
+                        name = name,
+                        pattern = pattern,
+                        sampleText = sampleText,
+                        targetScope = targetScope,
+                        enabled = enabled,
+                        position = initial.position,
+                        textColor = if (hasTextColor) textColor else null,
+                        bgColor = if (hasBgColor) bgColor else null,
+                        underlineMode = if (hasUnderline) underlineMode else 0,
+                        underlineColor = if (hasUnderlineColor && hasUnderline) underlineColor else null,
+                        underlineWidth = underlineWidth,
+                        underlineOffset = underlineOffset,
+                        underlineSvgPath = underlineSvgPath.ifBlank { null },
+                        bgImage = if (hasBgImage) bgImage.ifBlank { null } else null,
+                        bgImageFit = bgImageFit,
+                        bgImageScale = bgImageScale,
+                        configName = if (configNames.isEmpty()) null else configNames.toList().toJsonArray(),
+                        fontPath = if (hasFont) fontPath.ifBlank { null } else null,
                     )
-                },
-                icon = Icons.Default.Done,
-                contentDescription = stringResource(R.string.save),
-            )
+                )
+            }) {
+                androidx.compose.material3.Icon(
+                    Icons.Default.Done,
+                    contentDescription = stringResource(R.string.save),
+                )
+            }
         },
     ) {
         Column(
@@ -268,16 +244,6 @@ fun HighlightRuleEditSheet(
         ) {
             // === Section 1: Rule Info ===
             SectionTitle(stringResource(R.string.rule_info))
-
-            AppTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = stringResource(R.string.rule_name),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(8.dp))
 
             AppTextField(
                 value = pattern,
@@ -292,6 +258,16 @@ fun HighlightRuleEditSheet(
                 supportingText = patternError?.let {
                     { AppText(it, color = MaterialTheme.colorScheme.error) }
                 },
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            AppTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = stringResource(R.string.rule_name),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
             )
 
             Spacer(Modifier.height(8.dp))
@@ -329,7 +305,7 @@ fun HighlightRuleEditSheet(
                 checked = hasTextColor,
                 onCheckedChange = { hasTextColor = it },
             )
-            AnimatedVisibility(visible = hasTextColor) {
+            if (hasTextColor) {
                 TinyColorSettingItem(
                     title = stringResource(R.string.select_color),
                     colorValue = textColor,
@@ -337,98 +313,65 @@ fun HighlightRuleEditSheet(
                 )
             }
 
-            // Font weight — three options: Regular(400), Bold(700), Light(300)
-            val weightEntries = stringArrayResource(R.array.text_font_weight)
-            TinyDropdownSettingItem(
-                title = stringResource(R.string.font_weight_text),
-                selectedValue = fontWeight.toString(),
-                displayEntries = weightEntries,
-                entryValues = arrayOf("400", "700", "300"),
-                onValueChange = { fontWeight = it.toIntOrNull() ?: 400 },
-            )
-
-            // Italic
-            TinySwitchSettingItem(
-                title = stringResource(R.string.read_config_italic),
-                checked = isItalic,
-                onCheckedChange = { isItalic = it },
-            )
-
-            // Font size offset
-            TinySliderSettingItem(
-                title = stringResource(R.string.font_size_offset),
-                value = fontSizeOffset.toFloat(),
-                valueRange = -10f..10f,
-                steps = 19,
-                description = if (fontSizeOffset == 0) {
-                    stringResource(R.string.text_default)
-                } else {
-                    stringResource(R.string.font_size_offset_value, fontSizeOffset)
-                },
-                onValueChange = { fontSizeOffset = it.toInt() },
-            )
-
             // Underline
             TinySwitchSettingItem(
                 title = stringResource(R.string.underline_style),
                 checked = hasUnderline,
                 onCheckedChange = { hasUnderline = it },
             )
-            AnimatedVisibility(visible = hasUnderline) {
-                Column {
-                    val underlineEntries = arrayOf(
-                        stringResource(R.string.underline_solid),
-                        stringResource(R.string.underline_dashed),
-                        stringResource(R.string.underline_wave),
-                        stringResource(R.string.underline_title_bar),
-                        stringResource(R.string.underline_svg),
-                    )
-                    val underlineValues = arrayOf("1", "2", "3", "4", "5")
-                    TinyDropdownSettingItem(
-                        title = stringResource(R.string.underline_style),
-                        selectedValue = underlineMode.toString(),
-                        displayEntries = underlineEntries,
-                        entryValues = underlineValues,
-                        onValueChange = { underlineMode = it.toIntOrNull() ?: 1 },
-                    )
+            if (hasUnderline) {
+                val underlineEntries = arrayOf(
+                    stringResource(R.string.underline_solid),
+                    stringResource(R.string.underline_dashed),
+                    stringResource(R.string.underline_wave),
+                    stringResource(R.string.underline_title_bar),
+                    stringResource(R.string.underline_svg),
+                )
+                val underlineValues = arrayOf("1", "2", "3", "4", "5")
+                TinyDropdownSettingItem(
+                    title = stringResource(R.string.underline_style),
+                    selectedValue = underlineMode.toString(),
+                    displayEntries = underlineEntries,
+                    entryValues = underlineValues,
+                    onValueChange = { underlineMode = it.toIntOrNull() ?: 1 },
+                )
 
-                    TinySwitchSettingItem(
-                        title = stringResource(R.string.underline_color),
-                        checked = hasUnderlineColor,
-                        onCheckedChange = { hasUnderlineColor = it },
+                TinySwitchSettingItem(
+                    title = stringResource(R.string.underline_color),
+                    checked = hasUnderlineColor,
+                    onCheckedChange = { hasUnderlineColor = it },
+                )
+                if (hasUnderlineColor) {
+                    TinyColorSettingItem(
+                        title = stringResource(R.string.select_color),
+                        colorValue = underlineColor,
+                        onClick = { showUnderlineColorPicker = true },
                     )
-                    AnimatedVisibility(visible = hasUnderlineColor) {
-                        TinyColorSettingItem(
-                            title = stringResource(R.string.select_color),
-                            colorValue = underlineColor,
-                            onClick = { showUnderlineColorPicker = true },
-                        )
-                    }
+                }
 
-                    TinySliderSettingItem(
-                        title = stringResource(R.string.underline_width),
-                        value = underlineWidth,
-                        valueRange = 0.1f..10f,
-                        description = String.format("%.1f dp", underlineWidth),
-                        onValueChange = { underlineWidth = (it * 10).toInt() / 10f },
+                TinySliderSettingItem(
+                    title = stringResource(R.string.underline_width),
+                    value = underlineWidth,
+                    valueRange = 0.1f..10f,
+                    description = String.format("%.1f dp", underlineWidth),
+                    onValueChange = { underlineWidth = (it * 10).toInt() / 10f },
+                )
+
+                TinySliderSettingItem(
+                    title = stringResource(R.string.underline_offset),
+                    value = underlineOffset,
+                    valueRange = 0f..20f,
+                    description = String.format("%.1f dp", underlineOffset),
+                    onValueChange = { underlineOffset = (it * 10).toInt() / 10f },
+                )
+
+                if (underlineMode == 5) {
+                    AppTextField(
+                        value = underlineSvgPath,
+                        onValueChange = { underlineSvgPath = it },
+                        label = stringResource(R.string.svg_path),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-
-                    TinySliderSettingItem(
-                        title = stringResource(R.string.underline_offset),
-                        value = underlineOffset,
-                        valueRange = 0f..20f,
-                        description = String.format("%.1f dp", underlineOffset),
-                        onValueChange = { underlineOffset = (it * 10).toInt() / 10f },
-                    )
-
-                    AnimatedVisibility(visible = underlineMode == 5) {
-                        AppTextField(
-                            value = underlineSvgPath,
-                            onValueChange = { underlineSvgPath = it },
-                            label = stringResource(R.string.svg_path),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                 }
             }
 
@@ -438,7 +381,7 @@ fun HighlightRuleEditSheet(
                 checked = hasBgColor,
                 onCheckedChange = { hasBgColor = it },
             )
-            AnimatedVisibility(visible = hasBgColor) {
+            if (hasBgColor) {
                 TinyColorSettingItem(
                     title = stringResource(R.string.select_color),
                     colorValue = bgColor,
@@ -452,46 +395,37 @@ fun HighlightRuleEditSheet(
                 checked = hasBgImage,
                 onCheckedChange = { hasBgImage = it },
             )
-            AnimatedVisibility(visible = hasBgImage) {
+            if (hasBgImage) {
                 TinyClickableSettingItem(
                     title = stringResource(R.string.highlight_bg_image),
                     description = bgImage.ifBlank { null }?.let { File(it).name },
                     onClick = {
-                        imagePicker.launch(arrayOf("image/*"))
+                        imagePicker.launch("image/*")
                     },
                 )
             }
-            AnimatedVisibility(visible = hasBgImage && bgImage.isNotBlank()) {
-                Column {
-                    val fitEntries = arrayOf(
-                        stringResource(R.string.bg_fit_tile),
-                        stringResource(R.string.bg_fit_stretch),
-                        stringResource(R.string.bg_fit_crop),
-                        stringResource(R.string.bg_fit_nine_patch),
-                    )
-                    val fitValues = arrayOf("0", "1", "2", "3")
-                    TinyDropdownSettingItem(
-                        title = stringResource(R.string.bg_image_fit),
-                        selectedValue = bgImageFit.toString(),
-                        displayEntries = fitEntries,
-                        entryValues = fitValues,
-                        onValueChange = {
-                            val newFit = it.toIntOrNull() ?: 0
-                            bgImageFit = newFit
-                            if (newFit == 3) {
-                                showNinePatchEditor = true
-                            }
-                        },
-                    )
+            if (hasBgImage && bgImage.isNotBlank()) {
+                val fitEntries = arrayOf(
+                    stringResource(R.string.bg_fit_tile),
+                    stringResource(R.string.bg_fit_stretch),
+                    stringResource(R.string.bg_fit_crop),
+                )
+                val fitValues = arrayOf("0", "1", "2")
+                TinyDropdownSettingItem(
+                    title = stringResource(R.string.bg_image_fit),
+                    selectedValue = bgImageFit.toString(),
+                    displayEntries = fitEntries,
+                    entryValues = fitValues,
+                    onValueChange = { bgImageFit = it.toIntOrNull() ?: 0 },
+                )
 
-                    TinySliderSettingItem(
-                        title = stringResource(R.string.highlight_bg_image_scale),
-                        value = bgImageScale,
-                        valueRange = 0.1f..5f,
-                        description = String.format("%.1fx", bgImageScale),
-                        onValueChange = { bgImageScale = (it * 10).toInt() / 10f },
-                    )
-                }
+                TinySliderSettingItem(
+                    title = stringResource(R.string.highlight_bg_image_scale),
+                    value = bgImageScale,
+                    valueRange = 0.1f..5f,
+                    description = String.format("%.1fx", bgImageScale),
+                    onValueChange = { bgImageScale = (it * 10).toInt() / 10f },
+                )
             }
 
             // === Section 3: Config Binding ===
@@ -553,7 +487,7 @@ fun HighlightRuleEditSheet(
                 checked = hasFont,
                 onCheckedChange = { hasFont = it },
             )
-            AnimatedVisibility(visible = hasFont) {
+            if (hasFont) {
                 TinyClickableSettingItem(
                     title = stringResource(R.string.select_font),
                     description = fontPath.ifBlank { null }?.let { File(it).name },
@@ -579,7 +513,6 @@ fun HighlightRuleEditSheet(
                 underlineColor = if (hasUnderlineColor && hasUnderline) underlineColor else null,
                 underlineWidth = underlineWidth,
                 underlineOffset = underlineOffset,
-                fontSizeOffset = fontSizeOffset,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(80.dp)
@@ -614,24 +547,6 @@ fun HighlightRuleEditSheet(
         onColorSelected = { color ->
             underlineColor = color
             showUnderlineColorPicker = false
-        },
-    )
-
-    // Nine-patch editor
-    NinePatchEditorDialog(
-        show = showNinePatchEditor,
-        imagePath = bgImage,
-        initialLeft = npLeft,
-        initialRight = npRight,
-        initialTop = npTop,
-        initialBottom = npBottom,
-        onDismissRequest = { showNinePatchEditor = false },
-        onSave = { left, right, top, bottom ->
-            npLeft = left
-            npRight = right
-            npTop = top
-            npBottom = bottom
-            showNinePatchEditor = false
         },
     )
 
@@ -684,7 +599,6 @@ private fun HighlightRulePreview(
     underlineColor: Int?,
     underlineWidth: Float,
     underlineOffset: Float,
-    fontSizeOffset: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -693,7 +607,7 @@ private fun HighlightRulePreview(
     val resolvedUnderlineColor = underlineColor?.let { Color(it) } ?: resolvedTextColor
 
     val textStyle = TextStyle(
-        fontSize = (16 + fontSizeOffset).sp,
+        fontSize = 16.sp,
         color = resolvedTextColor,
     )
 
@@ -774,134 +688,6 @@ private fun HighlightRulePreview(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun NinePatchEditorDialog(
-    show: Boolean,
-    imagePath: String,
-    initialLeft: Float,
-    initialRight: Float,
-    initialTop: Float,
-    initialBottom: Float,
-    onDismissRequest: () -> Unit,
-    onSave: (left: Float, right: Float, top: Float, bottom: Float) -> Unit,
-) {
-    var left by remember(show, imagePath) { mutableFloatStateOf(initialLeft) }
-    var right by remember(show, imagePath) { mutableFloatStateOf(initialRight) }
-    var top by remember(show, imagePath) { mutableFloatStateOf(initialTop) }
-    var bottom by remember(show, imagePath) { mutableFloatStateOf(initialBottom) }
-
-    val bitmap = remember(imagePath) {
-        runCatching {
-            val file = File(imagePath)
-            if (file.exists()) {
-                BitmapFactory.decodeFile(imagePath)
-            } else null
-        }.getOrNull()
-    }
-
-    AppModalBottomSheet(
-        show = show,
-        onDismissRequest = onDismissRequest,
-        title = stringResource(R.string.nine_patch_editor),
-        endAction = {
-            MediumTonalButton(
-                onClick = { onSave(left, right, top, bottom) },
-                icon = Icons.Default.Done,
-                contentDescription = stringResource(R.string.save),
-            )
-        },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Image preview with split lines — use single Canvas to avoid coordinate mismatch
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(250.dp)
-                    .padding(8.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
-                if (bitmap != null) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val canvasWidth = size.width
-                        val canvasHeight = size.height
-                        val bw = bitmap.width.toFloat()
-                        val bh = bitmap.height.toFloat()
-                        val imageAspect = bw / bh
-                        val canvasAspect = canvasWidth / canvasHeight
-                        val (imageW, imageH, offsetX, offsetY) = if (imageAspect > canvasAspect) {
-                            val w = canvasWidth
-                            val h = canvasWidth / imageAspect
-                            listOf(w, h, 0f, (canvasHeight - h) / 2f)
-                        } else {
-                            val h = canvasHeight
-                            val w = canvasHeight * imageAspect
-                            listOf(w, h, (canvasWidth - w) / 2f, 0f)
-                        }
-
-                        // Draw bitmap
-                        drawImage(
-                            image = bitmap.asImageBitmap(),
-                            dstOffset = androidx.compose.ui.unit.IntOffset(offsetX.toInt(), offsetY.toInt()),
-                            dstSize = androidx.compose.ui.unit.IntSize(imageW.toInt(), imageH.toInt()),
-                        )
-
-                        val lineColor = Color.Red
-                        val lineWidth = 2.dp.toPx()
-
-                        // Left line
-                        val lx = offsetX + imageW * left
-                        drawLine(lineColor, Offset(lx, offsetY), Offset(lx, offsetY + imageH), lineWidth)
-                        // Right line
-                        val rx = offsetX + imageW * (1f - right)
-                        drawLine(lineColor, Offset(rx, offsetY), Offset(rx, offsetY + imageH), lineWidth)
-                        // Top line
-                        val ty = offsetY + imageH * top
-                        drawLine(lineColor, Offset(offsetX, ty), Offset(offsetX + imageW, ty), lineWidth)
-                        // Bottom line
-                        val by = offsetY + imageH * (1f - bottom)
-                        drawLine(lineColor, Offset(offsetX, by), Offset(offsetX + imageW, by), lineWidth)
-                    }
-                }
-            }
-
-            // Sliders
-            TinySliderSettingItem(
-                title = stringResource(R.string.nine_patch_split_left),
-                value = left,
-                valueRange = 0f..0.5f,
-                description = String.format("%.0f%%", left * 100),
-                onValueChange = { left = (it * 100).toInt() / 100f },
-            )
-            TinySliderSettingItem(
-                title = stringResource(R.string.nine_patch_split_right),
-                value = right,
-                valueRange = 0f..0.5f,
-                description = String.format("%.0f%%", right * 100),
-                onValueChange = { right = (it * 100).toInt() / 100f },
-            )
-            TinySliderSettingItem(
-                title = stringResource(R.string.nine_patch_split_top),
-                value = top,
-                valueRange = 0f..0.5f,
-                description = String.format("%.0f%%", top * 100),
-                onValueChange = { top = (it * 100).toInt() / 100f },
-            )
-            TinySliderSettingItem(
-                title = stringResource(R.string.nine_patch_split_bottom),
-                value = bottom,
-                valueRange = 0f..0.5f,
-                description = String.format("%.0f%%", bottom * 100),
-                onValueChange = { bottom = (it * 100).toInt() / 100f },
-            )
         }
     }
 }

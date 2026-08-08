@@ -1,8 +1,6 @@
 package io.legado.app.ui.widget.components
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -18,8 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.theme.ThemeResolver
 import io.legado.app.ui.widget.components.divider.SettingItemDivider
 import io.legado.app.ui.widget.components.title.AdaptiveTitle
@@ -44,30 +42,10 @@ fun SplicedColumnGroup(
     items: @Composable ColumnScope.() -> Unit,
 ) {
     val composeEngine = LegadoTheme.composeEngine
-    val themeSettings = LocalAppUiConfiguration.current.theme
-    val enableItemDivider = themeSettings.enableItemDivider
-    val cornerRadius = when {
-        themeSettings.disableSplicedColumnGroupCornerRadius -> 0.dp
-        themeSettings.overrideBaseCardCornerRadius -> themeSettings.baseCardCornerRadius.dp
-        else -> 16.dp
-    }
-    val border = if (themeSettings.overrideBaseCardBorder) {
-        val configuredColor = if (LegadoTheme.isDark) {
-            themeSettings.baseCardBorderColorNight
-        } else {
-            themeSettings.baseCardBorderColor
-        }
-        BorderStroke(
-            themeSettings.baseCardBorderWidth.dp,
-            configuredColor.takeIf { it != 0 }?.let(::Color)
-                ?: LegadoTheme.colorScheme.outlineVariant
-        )
-    } else {
-        null
-    }
+    val enableItemDivider = ThemeConfig.enableItemDivider
     val currentIndex = remember { mutableIntStateOf(0) }
 
-    val groupState = remember(enableItemDivider) {
+    val groupState = remember {
         SplicedColumnGroupState(
             enableItemDivider = enableItemDivider,
             currentIndex = { currentIndex.intValue },
@@ -85,18 +63,12 @@ fun SplicedColumnGroup(
 
         CompositionLocalProvider(LocalSplicedColumnGroupState provides groupState) {
             if (ThemeResolver.isMiuixEngine(composeEngine)) {
-                MiuixCard(
-                    modifier = Modifier.then(
-                        border?.let { Modifier.border(it, RoundedCornerShape(cornerRadius)) }
-                            ?: Modifier
-                    ),
-                    cornerRadius = cornerRadius,
-                ) {
+                MiuixCard {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize()
-                            .clip(RoundedCornerShape(cornerRadius))
+                            .clip(RoundedCornerShape(16.dp))
                     ) {
                         currentIndex.intValue = 0
                         items()
@@ -107,7 +79,7 @@ fun SplicedColumnGroup(
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateContentSize()
-                        .clip(RoundedCornerShape(cornerRadius)),
+                        .clip(RoundedCornerShape(16.dp)),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     currentIndex.intValue = 0

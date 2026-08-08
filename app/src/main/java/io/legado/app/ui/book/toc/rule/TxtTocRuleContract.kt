@@ -55,9 +55,7 @@ sealed interface TxtTocRuleIntent {
     data object ImportBuiltInRules : TxtTocRuleIntent
 }
 
-sealed interface TxtTocRuleEffect {
-    data class ShowMessage(val message: String) : TxtTocRuleEffect
-}
+sealed interface TxtTocRuleEffect
 
 data class TxtTocRuleRenderState(
     val uiState: TxtTocRuleUiState,

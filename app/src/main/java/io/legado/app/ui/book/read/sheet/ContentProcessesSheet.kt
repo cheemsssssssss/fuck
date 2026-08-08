@@ -31,7 +31,6 @@ import io.legado.app.ui.book.read.ContentProcessConfigUiState
 import io.legado.app.ui.book.read.ContentProcessItemUi
 import io.legado.app.ui.book.read.ReadBookIntent
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.widget.components.EmptyMessage
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.series.MediumToggleButton
 import io.legado.app.ui.widget.components.button.series.MediumTonalButton
@@ -76,8 +75,9 @@ fun ContentProcessesSheet(
             }
 
             state.items.isEmpty() -> {
-                EmptyMessage(
-                    message = stringResource(R.string.content_process_empty),
+                AppText(
+                    text = stringResource(R.string.content_process_empty),
+                    color = LegadoTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth(),
                 )
@@ -109,7 +109,7 @@ fun ContentProcessesSheet(
 
                 viewingItem?.let { item ->
                     AppAlertDialog(
-                        data = item,
+                        show = true,
                         onDismissRequest = { viewingItem = null },
                         title = contentProcessTitle(item),
                         content = {

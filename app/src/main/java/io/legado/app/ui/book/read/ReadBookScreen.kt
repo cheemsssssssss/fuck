@@ -11,10 +11,8 @@ import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.ImageLoader
 import io.legado.app.R
 import io.legado.app.data.repository.ReadPreferences
-import io.legado.app.domain.gateway.CoverSettingsGateway
 import io.legado.app.ui.book.read.sheet.AiRewritePresetConfigSheet
 import io.legado.app.ui.book.read.sheet.AiTextCleanSheet
 import io.legado.app.ui.book.read.sheet.AiTextRewriteSheet
@@ -24,40 +22,32 @@ import io.legado.app.ui.book.read.sheet.ChapterSummarySheet
 import io.legado.app.ui.book.read.sheet.CharsetConfigSheet
 import io.legado.app.ui.book.read.sheet.ClickActionConfigSheet
 import io.legado.app.ui.book.read.sheet.ContentEditSheet
+import io.legado.app.ui.book.read.sheet.ContentProcessesSheet
 import io.legado.app.ui.book.read.sheet.DownloadSheet
-import io.legado.app.ui.book.read.sheet.EyeProtectionConfigSheet
-import io.legado.app.ui.book.read.sheet.FloatingBarIconConfigSheet
+import io.legado.app.ui.book.read.sheet.EffectiveReplacesSheet
 import io.legado.app.ui.book.read.sheet.HighlightRuleConfigSheet
+import io.legado.app.ui.book.read.sheet.HttpTtsEditSheet
 import io.legado.app.ui.book.read.sheet.MoreConfigSheet
 import io.legado.app.ui.book.read.sheet.PageAnimConfigSheet
 import io.legado.app.ui.book.read.sheet.PageKeyConfigSheet
 import io.legado.app.ui.book.read.sheet.PhotoSheet
+import io.legado.app.ui.book.read.sheet.ReadAloudConfigSheet
 import io.legado.app.ui.book.read.sheet.ReadAloudNumberConfigSheet
-import io.legado.app.ui.book.read.sheet.ReadAloudPage
-import io.legado.app.ui.book.read.sheet.ReadAloudScreen
-import io.legado.app.ui.book.read.sheet.ReaderMoreActionsSheet
 import io.legado.app.ui.book.read.sheet.ShadowSetSheet
 import io.legado.app.ui.book.read.sheet.SimulatedReadingSheet
-import io.legado.app.ui.book.read.sheet.TextProcessingSheet
+import io.legado.app.ui.book.read.sheet.SpeakEngineConfigSheet
+import io.legado.app.ui.book.read.sheet.TitleBarIconSheet
 import io.legado.app.ui.book.read.sheet.ToolButtonConfigSheet
 import io.legado.app.ui.book.read.sheet.UnderlineConfigSheet
-import io.legado.app.ui.book.readaloud.player.ReadAloudPlayerEffect
-import io.legado.app.ui.book.readaloud.player.ReadAloudPlayerViewModel
 import io.legado.app.ui.dict.DictSheet
-import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.rememberImageSeedColor
-import io.legado.app.ui.theme.rememberThemeOverride
 import io.legado.app.ui.widget.components.FontFolderState
 import io.legado.app.ui.widget.components.FontSelectSheet
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.bookmark.BookmarkEditSheet
 import io.legado.app.ui.widget.components.changeSource.ChangeSourceSheet
-import io.legado.app.ui.widget.components.image.cover.usesDefaultBookCover
 import io.legado.app.ui.widget.components.log.AppLogSheet
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.flow.collectLatest
-import org.koin.compose.koinInject
-import io.legado.app.model.BookCover as BookCoverModel
 
 /**
  * Stateless ReadBook screen — renders BackHandler + dialogs + sheets.
@@ -66,10 +56,6 @@ import io.legado.app.model.BookCover as BookCoverModel
 @Composable
 fun ReadBookScreen(
     state: ReadBookUiState,
-    aiState: ReadAiUiState,
-    highlightRuleState: HighlightRuleConfigUiState,
-    contentEditState: ContentEditUiState,
-    contentProcessState: ContentProcessConfigUiState,
     preferences: ReadPreferences,
     onIntent: (ReadBookIntent) -> Unit,
     onBack: () -> Unit,
@@ -77,10 +63,9 @@ fun ReadBookScreen(
 ) {
     BackHandler {
         when {
-            state.activeSheet != null -> onIntent(ReadBookIntent.DismissSheet)
             state.isShowingSearchResult -> onIntent(ReadBookIntent.ExitSearch)
+            state.menuVisible -> onIntent(ReadBookIntent.ReadMenuBack)
             state.isAutoPage -> onIntent(ReadBookIntent.StopAutoPage)
-            state.menuState.canNavigateBack -> onIntent(ReadBookIntent.ReadMenuBack)
             else -> onIntent(ReadBookIntent.CloseReadBook())
         }
     }
@@ -172,29 +157,32 @@ fun ReadBookScreen(
 
     ShadowSetSheet(
         show = state.activeSheet is ReadBookSheet.ShadowSet,
-        config = state.sheetConfig,
         onDismissRequest = dismissSheet,
         onIntent = onIntent,
     )
-    TextProcessingSheet(
-        show = state.activeSheet is ReadBookSheet.TextProcessing,
-        book = state.book,
-        allRules = state.allReplaceRules,
-        effectiveRules = state.effectiveReplaceRules,
-        replaceEnabled = state.useReplaceRule,
-        contentProcessState = contentProcessState,
-        onIntent = onIntent,
+    EffectiveReplacesSheet(
+        show = state.activeSheet is ReadBookSheet.EffectiveReplaces,
         onDismissRequest = dismissSheet,
+        onOpenReplaceEditor = { id, pattern ->
+            onIntent(ReadBookIntent.OpenReplaceEditor(id, pattern))
+        },
+        onReplaceRuleChanged = { onIntent(ReadBookIntent.ReplaceRuleChanged) },
+        onNavigateToTextEffects = {
+            onIntent(ReadBookIntent.DismissSheet)
+            onIntent(ReadBookIntent.OpenReadMenuRoute(ReadBookMenuRoute.TextTitle))
+        },
+        onOpenContentProcesses = {
+            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.ContentProcesses))
+        },
     )
-    ReaderMoreActionsSheet(
-        show = state.activeSheet is ReadBookSheet.MoreActions,
-        state = state,
+    ContentProcessesSheet(
+        show = state.activeSheet is ReadBookSheet.ContentProcesses,
+        state = state.contentProcessConfig,
         onIntent = onIntent,
         onDismissRequest = dismissSheet,
     )
     UnderlineConfigSheet(
         show = state.activeSheet is ReadBookSheet.UnderlineConfig,
-        config = state.sheetConfig,
         onDismissRequest = dismissSheet,
         onIntent = onIntent,
     )
@@ -231,24 +219,8 @@ fun ReadBookScreen(
         onDismissRequest = dismissSheet,
         onIntent = onIntent,
     )
-    EyeProtectionConfigSheet(
-        show = state.activeSheet is ReadBookSheet.EyeProtection,
-        enabled = state.eyeProtection.enabled,
-        intensity = state.eyeProtection.intensity,
-        autoNight = state.eyeProtection.autoNight,
-        schedule = state.eyeProtection.schedule,
-        startTime = state.eyeProtection.startTime,
-        endTime = state.eyeProtection.endTime,
-        onDismissRequest = dismissSheet,
-        onEnabledChange = { onIntent(ReadBookIntent.EyeProtectionEnabledChanged(it)) },
-        onIntensityChange = { onIntent(ReadBookIntent.EyeProtectionIntensityChanged(it)) },
-        onAutoNightChange = { onIntent(ReadBookIntent.EyeProtectionAutoNightChanged(it)) },
-        onScheduleChange = { onIntent(ReadBookIntent.EyeProtectionScheduleChanged(it)) },
-        onStartTimeChange = { onIntent(ReadBookIntent.EyeProtectionStartTimeChanged(it)) },
-        onEndTimeChange = { onIntent(ReadBookIntent.EyeProtectionEndTimeChanged(it)) },
-    )
-    FloatingBarIconConfigSheet(
-        show = state.activeSheet is ReadBookSheet.FloatingBarIconConfig,
+    TitleBarIconSheet(
+        show = state.activeSheet is ReadBookSheet.TitleBarIconConfig,
         items = state.menuConfig.titleBarButtons,
         customIcons = state.menuConfig.titleBarCustomIcons,
         onDismissRequest = dismissSheet,
@@ -256,38 +228,37 @@ fun ReadBookScreen(
     )
     HighlightRuleConfigSheet(
         show = state.activeSheet is ReadBookSheet.HighlightRuleConfig,
-        state = highlightRuleState,
-        allConfigNames = state.sheetConfig.configNames,
+        state = state.highlightRuleConfig,
         onDismissRequest = dismissSheet,
         onIntent = onIntent,
     )
     ContentEditSheet(
         show = state.activeSheet is ReadBookSheet.ContentEdit,
-        state = contentEditState,
+        state = state,
         onIntent = onIntent,
         onDismissRequest = dismissSheet,
     )
     ChapterSummarySheet(
         show = state.activeSheet is ReadBookSheet.ChapterSummary,
-        state = aiState.chapterSummary,
+        state = state.chapterSummary,
         onIntent = onIntent,
         onDismissRequest = dismissSheet,
     )
     AiTextCleanSheet(
         show = state.activeSheet is ReadBookSheet.AiTextClean,
-        state = aiState.aiTextClean,
+        state = state.aiTextClean,
         onIntent = onIntent,
         onDismissRequest = dismissSheet,
     )
     AiTextRewriteSheet(
         show = state.activeSheet is ReadBookSheet.AiTextRewrite,
-        state = aiState.aiTextRewrite,
+        state = state.aiTextRewrite,
         onIntent = onIntent,
         onDismissRequest = dismissSheet,
     )
     AiRewritePresetConfigSheet(
         show = state.activeSheet is ReadBookSheet.AiRewritePresetConfig,
-        state = aiState.aiRewritePresetConfig,
+        state = state.aiRewritePresetConfig,
         onIntent = onIntent,
         onDismissRequest = { onIntent(ReadBookIntent.CloseAiRewritePresetConfig) },
     )
@@ -305,6 +276,28 @@ fun ReadBookScreen(
         },
         onOpenTextSelectMenuConfig = onOpenTextSelectMenuConfig,
     )
+    ReadAloudConfigSheet(
+        show = state.activeSheet is ReadBookSheet.ReadAloudConfig,
+        state = state,
+        onIntent = onIntent,
+        onDismissRequest = dismissSheet,
+    )
+    SpeakEngineConfigSheet(
+        show = state.activeSheet is ReadBookSheet.SpeakEngineConfig,
+        state = state,
+        onIntent = onIntent,
+        onDismissRequest = {
+            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.ReadAloudConfig))
+        },
+    )
+    HttpTtsEditSheet(
+        show = state.activeSheet is ReadBookSheet.HttpTtsEdit,
+        httpTTS = state.editingHttpTts,
+        onIntent = onIntent,
+        onDismissRequest = {
+            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.SpeakEngineConfig))
+        },
+    )
     ReadAloudNumberConfigSheet(
         show = state.activeSheet is ReadBookSheet.PreDownloadConfig,
         title = stringResource(R.string.read_aloud_preload),
@@ -313,20 +306,6 @@ fun ReadBookScreen(
         defaultValue = 10,
         valueRange = 0f..100f,
         onValueChange = { onIntent(ReadBookIntent.ApplyPreDownloadNum(it)) },
-        onDismissRequest = {
-            onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.ReadAloudConfig))
-        },
-    )
-    ReadAloudNumberConfigSheet(
-        show = state.activeSheet is ReadBookSheet.PreSynthesisConcurrencyConfig,
-        title = stringResource(R.string.tts_pre_synthesis_concurrency),
-        description = stringResource(
-            R.string.tts_pre_synthesis_concurrency_summary, state.preSynthesisConcurrency,
-        ),
-        value = state.preSynthesisConcurrency,
-        defaultValue = 3,
-        valueRange = 1f..8f,
-        onValueChange = { onIntent(ReadBookIntent.ApplyPreSynthesisConcurrency(it)) },
         onDismissRequest = {
             onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.ReadAloudConfig))
         },
@@ -377,79 +356,6 @@ fun ReadBookScreen(
         onExportConfig = { onIntent(ReadBookIntent.OpenReadStyleExport) },
         styleConfig = state.styleConfig,
     )
-
-    val aloudPlayerViewModel: ReadAloudPlayerViewModel =
-        org.koin.androidx.compose.koinViewModel()
-    val aloudPlayerState by aloudPlayerViewModel.uiState.collectAsStateWithLifecycle()
-    val playerTheme = run {
-        val imageLoader: ImageLoader = koinInject()
-        val coverSettings = koinInject<CoverSettingsGateway>().currentSettings
-        val isNight = LegadoTheme.isDark
-        val useDefaultCover = usesDefaultBookCover(aloudPlayerState.coverPath)
-        val defaultCoverPaths = if (isNight) coverSettings.defaultCoverDark else coverSettings.defaultCover
-        val coverPath = remember(
-            aloudPlayerState.bookName,
-            aloudPlayerState.author,
-            aloudPlayerState.coverPath,
-            useDefaultCover,
-            isNight,
-            defaultCoverPaths,
-        ) {
-            if (useDefaultCover) {
-                BookCoverModel.getRandomDefaultPath(
-                    seed = aloudPlayerState.bookName,
-                    isNight = isNight,
-                )
-            } else {
-                aloudPlayerState.coverPath
-            }
-        }
-        val sourceOrigin = if (useDefaultCover) null else aloudPlayerState.sourceOrigin
-        val loadOnlyWifi = !useDefaultCover && coverSettings.loadOnlyOnWifi
-        val requestKey = remember(coverPath, sourceOrigin, loadOnlyWifi) {
-            listOf(coverPath, sourceOrigin, loadOnlyWifi)
-        }
-        val seedColor = rememberImageSeedColor(
-            imageLoader = imageLoader,
-            data = coverPath,
-            requestKey = requestKey,
-        ) {
-            setParameter("sourceOrigin", sourceOrigin)
-            setParameter("loadOnlyWifi", loadOnlyWifi)
-        }
-        rememberThemeOverride(seedColor)
-    }
-    val readAloudPage = when (state.activeSheet) {
-        ReadBookSheet.ReadAloudConfig -> ReadAloudPage.Config
-        ReadBookSheet.ReadAloudPlayer -> ReadAloudPage.Player
-        else -> null
-    }
-    ReadAloudScreen(
-        page = readAloudPage,
-        state = state,
-        playerState = aloudPlayerState,
-        playerTheme = playerTheme,
-        onIntent = onIntent,
-        onPlayerIntent = aloudPlayerViewModel::onIntent,
-        onDismissRequest = dismissSheet,
-    )
-    LaunchedEffect(state.activeSheet) {
-        if (state.activeSheet is ReadBookSheet.ReadAloudPlayer) {
-            aloudPlayerViewModel.onIntent(
-                io.legado.app.ui.book.readaloud.player.ReadAloudPlayerIntent.Refresh
-            )
-            aloudPlayerViewModel.effects.collectLatest { effect ->
-                when (effect) {
-                    ReadAloudPlayerEffect.OpenToc -> onIntent(ReadBookIntent.OpenChapterList)
-                    ReadAloudPlayerEffect.ReturnToReaderSettings ->
-                        onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.ReadAloudConfig))
-                    ReadAloudPlayerEffect.ReturnToClassic ->
-                        onIntent(ReadBookIntent.OpenClassicReadAloudControls)
-                }
-            }
-        }
-    }
-
     val dictSheet = state.activeSheet as? ReadBookSheet.Dict
     DictSheet(
         show = dictSheet != null,
@@ -522,10 +428,8 @@ fun ReadBookScreen(
 
         is ReadBookSheet.Bookmark -> Unit
 
-        is ReadBookSheet.BookNavigation -> Unit
-
         is ReadBookSheet.InfoConfig -> {
-            // Integrated into TypographyPage
+            // Integrated into ReadStyleSheet's HeaderFooterPage
             LaunchedEffect(state.activeSheet) {
                 onIntent(ReadBookIntent.DismissSheet)
             }

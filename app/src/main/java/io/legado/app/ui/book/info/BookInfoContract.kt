@@ -8,7 +8,6 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.entities.readRecord.ReadRecordTimelineDay
 import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
-import io.legado.app.ui.widget.components.variable.VariableEditorUiState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
@@ -34,9 +33,6 @@ data class BookInfoUiState(
     val inBookshelf: Boolean = false,
     val bookSource: BookInfoSourceUi? = null,
     val relatedBooks: ImmutableList<RelatedBooksUi> = persistentListOf(),
-    val characters: ImmutableList<BookInfoCharacterUi> = persistentListOf(),
-    val knowledgeEntries: ImmutableList<BookInfoKnowledgeUi> = persistentListOf(),
-    val recentEvents: ImmutableList<BookInfoEventUi> = persistentListOf(),
     val isTocLoading: Boolean = false,
     val isBusy: Boolean = false,
     val deleteAlertEnabled: Boolean = true,
@@ -44,13 +40,6 @@ data class BookInfoUiState(
     val showAppLogSheet: Boolean = false,
     val sheet: BookInfoSheet = BookInfoSheet.None,
     val dialog: BookInfoDialog? = null,
-    val bookInfoFollowCoverColor: Boolean = true,
-    val bookInfoNetworkCoverBackground: String = "on",
-    val bookInfoDefaultCoverBackground: String = "on",
-    val loadCoverOnlyOnWifi: Boolean = false,
-    val defaultCover: String = "",
-    val defaultCoverDark: String = "",
-    val showMangaUi: Boolean = true,
 )
 
 @Stable
@@ -83,33 +72,6 @@ data class BookInfoSourceUi(
     val hasCustomButton: Boolean,
 )
 
-@Stable
-data class BookInfoCharacterUi(
-    val id: String,
-    val name: String,
-    val avatarUri: String?,
-    val role: String,
-    val tags: String,
-    val summary: String,
-)
-
-@Stable
-data class BookInfoKnowledgeUi(
-    val id: String,
-    val type: String,
-    val title: String,
-    val summary: String,
-)
-
-@Stable
-data class BookInfoEventUi(
-    val id: String,
-    val chapterTitle: String,
-    val eventTimeText: String,
-    val content: String,
-    val characterName: String,
-)
-
 sealed interface BookInfoSheet {
     data object None : BookInfoSheet
     data object CoverPicker : BookInfoSheet
@@ -122,7 +84,6 @@ sealed interface BookInfoSheet {
         val entries: List<String>,
         val openAfterImport: Boolean,
     ) : BookInfoSheet
-    data class Variable(val editor: VariableEditorUiState) : BookInfoSheet
 }
 
 sealed interface BookInfoDialog {
@@ -154,8 +115,6 @@ sealed interface BookInfoIntent {
     data object DismissSheet : BookInfoIntent
     data object DismissDialog : BookInfoIntent
     data object DismissAppLogSheet : BookInfoIntent
-    data class UpdateVariable(val value: String) : BookInfoIntent
-    data object SaveVariable : BookInfoIntent
     data class MenuAction(val action: BookInfoMenuAction) : BookInfoIntent
     data class AuthorClick(val longClick: Boolean) : BookInfoIntent
     data class BookNameClick(val longClick: Boolean) : BookInfoIntent
@@ -208,18 +167,9 @@ sealed interface BookInfoIntent {
 
     data class RelatedBookClick(val book: SearchBook) : BookInfoIntent
     data class RelatedBooksMore(val title: String, val url: String) : BookInfoIntent
-    data class CharacterClick(val characterId: String) : BookInfoIntent
-    data object AddCharacterClick : BookInfoIntent
-    data object CharacterNetworkClick : BookInfoIntent
-    data object CharacterListClick : BookInfoIntent
-    data object KnowledgeListClick : BookInfoIntent
-    data object EventListClick : BookInfoIntent
-    data class SetDefaultBookTreeUri(val value: String) : BookInfoIntent
 }
 
 sealed interface BookInfoEffect {
-    data class ShowMessage(val message: String) : BookInfoEffect
-
     data class Finish(
         val resultCode: Int? = null,
         val afterTransition: Boolean = false,
@@ -242,6 +192,13 @@ sealed interface BookInfoEffect {
         val book: Book,
         val action: BookInfoCallbackAction,
     ) : BookInfoEffect
+    data class ShowVariableDialog(
+        val title: String,
+        val key: String,
+        val variable: String?,
+        val comment: String,
+    ) : BookInfoEffect
+
     data class NavigateToBookInfo(
         val name: String?,
         val author: String?,
@@ -253,27 +210,6 @@ sealed interface BookInfoEffect {
         val title: String?,
         val sourceUrl: String,
         val exploreUrl: String?,
-    ) : BookInfoEffect
-
-    data class OpenCharacterDetail(
-        val bookUrl: String,
-        val characterId: String?,
-    ) : BookInfoEffect
-
-    data class OpenCharacterNetwork(
-        val bookUrl: String,
-    ) : BookInfoEffect
-
-    data class OpenCharacterList(
-        val bookUrl: String,
-    ) : BookInfoEffect
-
-    data class OpenKnowledgeList(
-        val bookUrl: String,
-    ) : BookInfoEffect
-
-    data class OpenEventList(
-        val bookUrl: String,
     ) : BookInfoEffect
 }
 

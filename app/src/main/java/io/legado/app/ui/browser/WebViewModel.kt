@@ -8,7 +8,7 @@ import android.webkit.WebView
 import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppConst.imagePathKey
 import io.legado.app.constant.SourceType
-import io.legado.app.data.repository.BookSourceRepository
+import io.legado.app.data.appDb
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.http.newCallResponseBody
 import io.legado.app.help.http.okHttpClient
@@ -21,10 +21,7 @@ import io.legado.app.utils.printOnDebug
 import io.legado.app.utils.toastOnUi
 import org.apache.commons.text.StringEscapeUtils
 
-class WebViewModel(
-    application: Application,
-    private val bookSourceRepository: BookSourceRepository,
-) : BaseViewModel(application) {
+class WebViewModel(application: Application) : BaseViewModel(application) {
     var intent: Intent? = null
     var baseUrl: String = ""
     var html: String? = null
@@ -100,7 +97,7 @@ class WebViewModel(
         if (refetchAfterSuccess) {
             execute {
                 val url = intent!!.getStringExtra("url")!!
-                val source = bookSourceRepository.getBookSource(sourceOrigin)
+                val source = appDb.bookSourceDao.getBookSource(sourceOrigin)
                 html = AnalyzeUrl(
                     url,
                     headerMapF = headerMap,

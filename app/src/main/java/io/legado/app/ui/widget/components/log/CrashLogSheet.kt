@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.EmptyMessage
-import io.legado.app.ui.widget.components.button.series.MediumTonalButton
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.utils.FileDoc
@@ -36,11 +35,9 @@ fun CrashLogSheet(
         show = show,
         onDismissRequest = onDismissRequest,
         endAction = {
-            MediumTonalButton(
-                onClick = onClear,
-                icon = Icons.Default.DeleteSweep,
-                contentDescription = stringResource(R.string.clear)
-            )
+            IconButton(onClick = onClear) {
+                Icon(Icons.Default.DeleteSweep, contentDescription = stringResource(R.string.clear))
+            }
         },
         title = stringResource(R.string.crash_log),
     ) {

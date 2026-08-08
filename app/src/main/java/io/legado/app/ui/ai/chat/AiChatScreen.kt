@@ -56,7 +56,6 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -146,9 +145,6 @@ fun AiChatScreen(
     var topOverlayHeightPx by remember { mutableIntStateOf(0) }
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     var initiallyPositionedConversationId by remember { mutableStateOf<String?>(null) }
-    var errorDialogMessage by rememberSaveable { mutableStateOf<String?>(null) }
-    val snackbarActionLabel = stringResource(R.string.details)
-    val errorDialogTitle = stringResource(R.string.error_details)
     val currentConversation = state.conversations.firstOrNull {
         it.id == state.currentConversationId
     } ?: state.conversations.firstOrNull { it.isSelected }
@@ -192,15 +188,7 @@ fun AiChatScreen(
     LaunchedEffect(Unit) {
         effects.collectLatest { effect ->
             when (effect) {
-                is AiChatEffect.ShowMessage -> {
-                    val result = snackbarHostState.showSnackbar(
-                        message = effect.message,
-                        actionLabel = snackbarActionLabel
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        errorDialogMessage = effect.message
-                    }
-                }
+                is AiChatEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
             }
         }
     }
@@ -574,15 +562,6 @@ fun AiChatScreen(
             }
         }
     }
-
-    AppAlertDialog(
-        show = errorDialogMessage != null,
-        onDismissRequest = { errorDialogMessage = null },
-        title = errorDialogTitle,
-        text = errorDialogMessage,
-        confirmText = stringResource(R.string.ok),
-        onConfirm = { errorDialogMessage = null }
-    )
 }
 
 @Composable
@@ -852,7 +831,14 @@ private fun ChatInputBar(
     onUpdateReasoningLevel: (AiReasoningLevel) -> Unit
 ) {
     var showThinkingSheet by rememberSaveable { mutableStateOf(false) }
-    val thinkingLabel = reasoningLevel.label()
+    val thinkingLabel = when (reasoningLevel) {
+        AiReasoningLevel.OFF -> stringResource(R.string.ai_thinking_off)
+        AiReasoningLevel.AUTO -> "Auto"
+        AiReasoningLevel.LOW -> "Low"
+        AiReasoningLevel.MEDIUM -> "Med"
+        AiReasoningLevel.HIGH -> "High"
+        AiReasoningLevel.XHIGH -> "Max"
+    }
     val isThinkingOn = reasoningLevel != AiReasoningLevel.OFF
     val isKeyboardVisible =
         WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
@@ -875,7 +861,14 @@ private fun ChatInputBar(
     ) {
         AiReasoningLevel.entries.forEach { level ->
             val isSelected = level == reasoningLevel
-            val label = level.label()
+            val label = when (level) {
+                AiReasoningLevel.OFF -> stringResource(R.string.ai_thinking_off)
+                AiReasoningLevel.AUTO -> "Auto"
+                AiReasoningLevel.LOW -> "Low"
+                AiReasoningLevel.MEDIUM -> "Med"
+                AiReasoningLevel.HIGH -> "High"
+                AiReasoningLevel.XHIGH -> "Max"
+            }
 
             Row(
                 modifier = Modifier
@@ -990,19 +983,6 @@ private fun ChatInputBar(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun AiReasoningLevel.label(): String {
-    return when (this) {
-        AiReasoningLevel.OFF -> stringResource(R.string.ai_thinking_off)
-        AiReasoningLevel.AUTO -> stringResource(R.string.ai_thinking_auto)
-        AiReasoningLevel.LOW -> stringResource(R.string.ai_reasoning_level_low)
-        AiReasoningLevel.MEDIUM -> stringResource(R.string.ai_reasoning_level_medium)
-        AiReasoningLevel.HIGH -> stringResource(R.string.ai_reasoning_level_high)
-        AiReasoningLevel.XHIGH -> stringResource(R.string.ai_reasoning_level_xhigh)
-        AiReasoningLevel.MAX -> stringResource(R.string.ai_reasoning_level_max)
     }
 }
 

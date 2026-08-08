@@ -12,7 +12,7 @@ class AllBookmarkActivity : BaseComposeActivity() {
     @Composable
     override fun Content() {
         MaterialTheme {
-            AllBookmarkRouteScreen(
+            AllBookmarkScreen(
                 onBack = { finish() }
             )
         }

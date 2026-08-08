@@ -1,8 +1,8 @@
 package io.legado.app.ui.book.toc
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,7 +18,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +34,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -78,8 +76,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,7 +85,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
-import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.Bookmark
 import io.legado.app.help.book.isLocal
 import io.legado.app.ui.book.toc.rule.TxtTocRuleActivity
@@ -121,7 +118,6 @@ import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.DynamicTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import java.text.SimpleDateFormat
@@ -130,81 +126,20 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun TocRouteScreen(
-    viewModel: TocViewModel = koinViewModel(),
-    bookUrl: String? = null,
-    initialPage: Int = 0,
-    onBackClick: () -> Unit,
-    onChapterClick: (Int) -> Unit,
-    onOpenReplaceRule: (ReplaceEditRoute?) -> Unit,
-    onBookmarkClick: (chapterIndex: Int, chapterPos: Int) -> Unit,
-) {
-    val state by viewModel.screenState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    var pendingExportMarkdown by remember { mutableStateOf(false) }
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*")
-    ) { uri: Uri? ->
-        uri?.let { viewModel.onIntent(TocIntent.ExportBookmarks(it, pendingExportMarkdown)) }
-    }
-    val tocRegexLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            viewModel.onIntent(
-                TocIntent.SaveTocRegex(result.data?.getStringExtra("tocRegex").orEmpty())
-            )
-        }
-    }
-    LaunchedEffect(bookUrl) {
-        bookUrl?.let { viewModel.onIntent(TocIntent.LoadBook(it)) }
-    }
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collectLatest { effect ->
-            when (effect) {
-                is TocEffect.ShowMessage ->
-                    Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    TocScreen(
-        uiState = state,
-        onIntent = viewModel::onIntent,
-        onBackClick = onBackClick,
-        onChapterClick = onChapterClick,
-        onOpenReplaceRule = onOpenReplaceRule,
-        onBookmarkClick = onBookmarkClick,
-        onEditLocalTocRule = { regex ->
-            tocRegexLauncher.launch(
-                Intent(context, TxtTocRuleActivity::class.java).putExtra("tocRegex", regex)
-            )
-        },
-        onExportBookmarks = { isMarkdown, fileName ->
-            pendingExportMarkdown = isMarkdown
-            exportLauncher.launch(fileName)
-        },
-        initialPage = initialPage,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
 fun TocScreen(
-    uiState: TocUiState,
-    onIntent: (TocIntent) -> Unit,
+    viewModel: TocViewModel = koinViewModel(),
     onBackClick: () -> Unit,
     onChapterClick: (Int) -> Unit,
     onOpenReplaceRule: (ReplaceEditRoute?) -> Unit,
     onBookmarkClick: (chapterIndex: Int, chapterPos: Int) -> Unit,
-    onEditLocalTocRule: (String?) -> Unit,
-    onExportBookmarks: (isMarkdown: Boolean, fileName: String) -> Unit,
-    initialPage: Int = 0,
 ) {
-    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
-    val book = uiState.book
-    val state = uiState.action
 
-    val pagerState = rememberPagerState(initialPage = initialPage.coerceIn(0, 1)) { 2 }
+    val context = LocalContext.current
+    val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
+    val book by viewModel.bookState.collectAsStateWithLifecycle()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val pagerState = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
 
     val listState = rememberLazyListState()
@@ -272,22 +207,15 @@ fun TocScreen(
     }
 
     val isOnTocPage = pagerState.currentPage == 0
-    val collapsedVolumes = uiState.collapsedVolumes
+    val collapsedVolumes by viewModel.collapsedVolumes.collectAsStateWithLifecycle()
     val stickyVolume by remember(state.items, collapsedVolumes, isOnTocPage, listState) {
         derivedStateOf {
             if (!isOnTocPage || state.items.isEmpty()) return@derivedStateOf null
             val firstVisibleIndex = listState.firstVisibleItemIndex
             if (firstVisibleIndex !in state.items.indices) return@derivedStateOf null
 
-            val firstVisibleItem = state.items[firstVisibleIndex]
-            val volumeIndex = if (firstVisibleItem.isVolume) {
-                firstVisibleIndex
-            } else {
-                (firstVisibleIndex - 1 downTo 0).firstOrNull {
-                    val candidate = state.items[it]
-                    candidate.isVolume && candidate.tocLevel < firstVisibleItem.tocLevel
-                }
-            } ?: return@derivedStateOf null
+            val volumeIndex = (firstVisibleIndex downTo 0)
+                .firstOrNull { state.items[it].isVolume } ?: return@derivedStateOf null
             val volumeItem = state.items[volumeIndex]
             val isCollapsed = collapsedVolumes.contains(volumeItem.id)
             val shouldStick =
@@ -323,7 +251,7 @@ fun TocScreen(
                 scope.launch { listState.animateScrollToItem(state.items.size) }
             },
             FabMenuItem(Icons.Default.DownloadForOffline, downloadAllText) {
-                onIntent(TocIntent.DownloadAll)
+                viewModel.downloadAll()
             }
         )
     }
@@ -338,19 +266,37 @@ fun TocScreen(
             ActionItem(
                 text = invertSelectionText,
                 icon = Icons.Default.Refresh,
-                onClick = { onIntent(TocIntent.InvertSelection) }
+                onClick = { viewModel.invertSelection() }
             ),
             ActionItem(
                 text = selectFollowingText,
                 icon = Icons.Default.ExpandMore,
-                onClick = { onIntent(TocIntent.SelectFromLast) }
+                onClick = { viewModel.selectFromLast() }
             ),
             ActionItem(
                 text = addBookmarkText,
                 icon = Icons.Default.BookmarkAdd,
-                onClick = { onIntent(TocIntent.AddBookmarksForSelected) }
+                onClick = { viewModel.addBookmarksForSelected() }
             )
         )
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri: Uri? ->
+        uri?.let {
+            val isActuallyMd = it.toString().endsWith(".md", ignoreCase = true)
+            viewModel.exportCurrentBookBookmarks(it, isActuallyMd)
+        }
+    }
+
+    val tocRegexLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val newRegex = result.data?.getStringExtra("tocRegex")
+            viewModel.saveTocRegex(newRegex ?: "")
+        }
     }
 
     var hasAutoScrolled by rememberSaveable { mutableStateOf(false) }
@@ -402,7 +348,7 @@ fun TocScreen(
     }
 
     BackHandler(enabled = isSelectionMode) {
-        onIntent(TocIntent.ClearSelection)
+        viewModel.clearSelection()
     }
 
     AppScaffold(
@@ -414,10 +360,10 @@ fun TocScreen(
                 state = state,
                 scrollBehavior = scrollBehavior,
                 onBackClick = onBackClick,
-                onSearchToggle = { onIntent(TocIntent.SetSearchMode(it)) },
-                onSearchQueryChange = { onIntent(TocIntent.SetSearchQuery(it)) },
+                onSearchToggle = { viewModel.setSearchMode(it) },
+                onSearchQueryChange = { viewModel.setSearchKey(it) },
                 searchPlaceholder = stringResource(R.string.search_chapters),
-                onClearSelection = { onIntent(TocIntent.ClearSelection) },
+                onClearSelection = { viewModel.clearSelection() },
                 dropDownMenuContent = { dismiss ->
                     when (pagerState.currentPage) {
                         0 -> {
@@ -426,7 +372,7 @@ fun TocScreen(
                                 isSelected = useReplace,
                                 onClick = {
                                     dismiss()
-                                    onIntent(TocIntent.ToggleUseReplace)
+                                    viewModel.toggleUseReplace()
                                 }
                             )
                             RoundDropdownMenuItem(
@@ -434,21 +380,14 @@ fun TocScreen(
                                 isSelected = showWordCount,
                                 onClick = {
                                     dismiss()
-                                    onIntent(TocIntent.ToggleShowWordCount)
+                                    viewModel.toggleShowWordCount()
                                 }
                             )
                             RoundDropdownMenuItem(
                                 text = stringResource(R.string.reverse_toc),
                                 onClick = {
                                     dismiss()
-                                    onIntent(TocIntent.ReverseToc)
-                                }
-                            )
-                            RoundDropdownMenuItem(
-                                text = stringResource(R.string.update_toc),
-                                onClick = {
-                                    dismiss()
-                                    onIntent(TocIntent.UpdateToc)
+                                    viewModel.reverseToc()
                                 }
                             )
                             PillDivider()
@@ -482,15 +421,19 @@ fun TocScreen(
                                 RoundDropdownMenuItem(
                                     text = stringResource(R.string.local_book_toc_rule),
                                     onClick = {
-                                        onEditLocalTocRule(book?.tocUrl)
+                                        val intent =
+                                            Intent(context, TxtTocRuleActivity::class.java).apply {
+                                                putExtra("tocRegex", book?.tocUrl)
+                                            }
+                                        tocRegexLauncher.launch(intent)
                                         dismiss()
                                     }
                                 )
                                 RoundDropdownMenuItem(
                                     text = stringResource(R.string.split_long_chapters),
-                                    isSelected = uiState.isSplitLongChapter,
+                                    isSelected = viewModel.isSplitLongChapter,
                                     onClick = {
-                                        onIntent(TocIntent.ToggleSplitLongChapter)
+                                        viewModel.toggleSplitLongChapter()
                                         dismiss()
                                     }
                                 )
@@ -507,7 +450,7 @@ fun TocScreen(
                                     ).format(Date())
                                     val initialName =
                                         "${book?.name ?: bookmarkDefaultFileName}_$dateFormat.json"
-                                    onExportBookmarks(false, initialName)
+                                    exportLauncher.launch(initialName)
                                     dismiss()
                                 }
                             )
@@ -520,7 +463,7 @@ fun TocScreen(
                                     ).format(Date())
                                     val initialName =
                                         "${book?.name ?: bookmarkDefaultFileName}_$dateFormat.md"
-                                    onExportBookmarks(true, initialName)
+                                    exportLauncher.launch(initialName)
                                     dismiss()
                                 }
                             )
@@ -564,19 +507,18 @@ fun TocScreen(
                                     RoundDropdownMenuItem(
                                         text = stringResource(R.string.expand_volume),
                                         onClick = {
-                                            onIntent(TocIntent.ExpandAllVolumes); showVolumeMenu = false
+                                            viewModel.expandAllVolumes(); showVolumeMenu = false
                                         }
                                     )
                                     RoundDropdownMenuItem(
                                         text = stringResource(R.string.coll_volume),
                                         onClick = {
-                                            onIntent(TocIntent.CollapseAllVolumes); showVolumeMenu = false
+                                            viewModel.collapseAllVolumes(); showVolumeMenu = false
                                         }
                                     )
 
-                                    val volumeItems = remember(state.items) {
-                                        state.items.filter { it.isVolume && it.tocLevel == 0 }
-                                    }
+                                    val volumeItems =
+                                        remember(state.items) { state.items.filter { it.isVolume } }
                                     if (volumeItems.isNotEmpty()) {
                                         PillHeaderDivider(title = stringResource(R.string.quick_jump))
                                         volumeItems.forEach { uiItem ->
@@ -628,15 +570,15 @@ fun TocScreen(
                 exit = slideOutVertically { it } + fadeOut()
             ) {
                 SelectionBottomBar(
-                    onSelectAll = { onIntent(TocIntent.SelectAll) },
-                    onSelectInvert = { onIntent(TocIntent.InvertSelection) },
+                    onSelectAll = { viewModel.selectAll() },
+                    onSelectInvert = { viewModel.invertSelection() },
                     primaryAction = ActionItem(
                         text = stringResource(
                             R.string.download_selected_count,
                             state.selectedIds.size
                         ),
                         icon = Icons.Default.Download,
-                        onClick = { onIntent(TocIntent.DownloadSelected) }
+                        onClick = { viewModel.downloadSelected() }
                     ),
                     secondaryActions = selectionSecondaryActions
                 )
@@ -645,9 +587,7 @@ fun TocScreen(
             HorizontalPager(state = pagerState) { page ->
                 when (page) {
                     0 -> ChapterListContent(
-                        state = state,
-                        collapsedVolumes = collapsedVolumes,
-                        onIntent = onIntent,
+                        viewModel = viewModel,
                         listState = listState,
                         onChapterClick = onChapterClick,
                         contentPadding = adaptiveContentPaddingOnlyVertical(
@@ -657,8 +597,7 @@ fun TocScreen(
                     )
 
                     1 -> BookmarkListContent(
-                        bookmarks = uiState.bookmarks,
-                        book = book,
+                        viewModel = viewModel,
                         onBookmarkLongClick = onBookmarkClick,
                         onBookmarkClick = { bookmark ->
                             editingBookmark = bookmark
@@ -721,11 +660,11 @@ fun TocScreen(
             bookmark = bookmarkForSheet,
             onDismiss = { editingBookmark = null },
             onSave = { updatedBookmark ->
-                onIntent(TocIntent.UpdateBookmark(updatedBookmark))
+                viewModel.updateBookmark(updatedBookmark)
                 editingBookmark = null
             },
             onDelete = { bookmarkToDelete ->
-                onIntent(TocIntent.DeleteBookmark(bookmarkToDelete))
+                viewModel.deleteBookmark(bookmarkToDelete)
                 editingBookmark = null
             }
         )
@@ -735,13 +674,13 @@ fun TocScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChapterListContent(
-    state: TocActionState,
-    collapsedVolumes: Set<Int>,
-    onIntent: (TocIntent) -> Unit,
+    viewModel: TocViewModel,
     listState: LazyListState,
     onChapterClick: (Int) -> Unit,
     contentPadding: PaddingValues
 ) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val collapsedVolumes by viewModel.collapsedVolumes.collectAsStateWithLifecycle()
 
     FastScrollLazyColumn(
         state = listState,
@@ -755,23 +694,10 @@ fun ChapterListContent(
 
                 item(key = "volume-${uiItem.id}") {
                     CollapsibleHeader(
-                        modifier = Modifier
-                            .animateItem()
-                            .adaptiveHorizontalPadding(),
+                        modifier = Modifier.animateItem(),
                         title = uiItem.title,
                         isCollapsed = collapsedVolumes.contains(uiItem.id),
-                        onToggle = { onIntent(TocIntent.ToggleVolume(uiItem.id)) },
-                        leadingContent = {
-                            repeat(uiItem.tocLevel.coerceIn(0, 6) + 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = 2.dp)
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(LegadoTheme.colorScheme.secondary),
-                                )
-                            }
-                        },
+                        onToggle = { viewModel.toggleVolume(uiItem.id) }
                     )
                 }
 
@@ -781,21 +707,20 @@ fun ChapterListContent(
                     ChapterItem(
                         modifier = Modifier
                             .animateItem()
-                            .fillMaxWidth()
-                            .tocIndent(uiItem.tocLevel),
+                            .fillMaxWidth(),
                         item = uiItem,
                         showWordCount = state.showWordCount,
                         onClick = {
                             if (state.selectedIds.isNotEmpty())
-                                onIntent(TocIntent.ToggleSelection(uiItem.id))
+                                viewModel.toggleSelection(uiItem.id)
                             else
                                 onChapterClick(uiItem.id)
                         },
                         onLongClick = {
-                            onIntent(TocIntent.ToggleSelection(uiItem.id))
+                            viewModel.toggleSelection(uiItem.id)
                         },
                         onDownloadClick = {
-                            onIntent(TocIntent.DownloadChapter(uiItem.id))
+                            viewModel.downloadChapter(uiItem.id)
                         }
                     )
                 }
@@ -803,10 +728,6 @@ fun ChapterListContent(
         }
     }
 }
-
-private fun Modifier.tocIndent(level: Int): Modifier = padding(
-    start = (level.coerceIn(0, 6) * 16).dp,
-)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -974,12 +895,13 @@ fun ChapterItem(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BookmarkListContent(
-    bookmarks: List<TocBookmarkItemUi>,
-    book: Book?,
+    viewModel: TocViewModel,
     onBookmarkLongClick: (chapterIndex: Int, chapterPos: Int) -> Unit,
     onBookmarkClick: (Bookmark) -> Unit,
     contentPadding: PaddingValues
 ) {
+    val bookmarks by viewModel.bookmarkUiList.collectAsStateWithLifecycle()
+    val book by viewModel.bookState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     LaunchedEffect(bookmarks, book?.durChapterIndex) {

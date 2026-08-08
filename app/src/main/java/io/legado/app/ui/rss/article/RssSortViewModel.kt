@@ -3,13 +3,10 @@ package io.legado.app.ui.rss.article
 import android.app.Application
 import androidx.lifecycle.MutableLiveData
 import io.legado.app.base.BaseViewModel
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.RssArticle
 import io.legado.app.data.entities.RssReadRecord
 import io.legado.app.data.entities.RssSource
-import io.legado.app.data.repository.RssArticleRepository
-import io.legado.app.data.repository.RssReadRecordRepository
-import io.legado.app.data.repository.RssRepository
-import io.legado.app.domain.gateway.BookshelfSettingsGateway
 import io.legado.app.help.source.removeSortCache
 import io.legado.app.help.source.sortUrls
 import io.legado.app.utils.GSONStrict
@@ -17,21 +14,8 @@ import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isJsonObject
 import io.legado.app.utils.toastOnUi
 import splitties.init.appCtx
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
-class RssSortViewModel(
-    application: Application,
-    bookshelfSettingsGateway: BookshelfSettingsGateway,
-    private val rssRepository: RssRepository,
-    private val articleRepository: RssArticleRepository,
-    private val readRecordRepository: RssReadRecordRepository,
-) : BaseViewModel(application) {
-    val shouldShowExpandButton = bookshelfSettingsGateway.settings
-        .map { it.shouldShowExpandButton }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+class RssSortViewModel(application: Application) : BaseViewModel(application) {
     var url: String? = null
     var rssSource: RssSource? = null
     val titleLiveData = MutableLiveData<String>()
@@ -39,10 +23,10 @@ class RssSortViewModel(
     val isGridLayout get() = rssSource?.articleStyle == 2
     val isWaterLayout get() = rssSource?.articleStyle == 3
 
-    suspend fun initDataSource(sourceUrl: String?) {
+    fun initDataSource(sourceUrl: String?) {
         url = sourceUrl
         url?.let { src ->
-            rssSource = rssRepository.getByKey(src)
+            rssSource = appDb.rssSourceDao.getByKey(src)
             rssSource?.let {
                 titleLiveData.postValue(it.sourceName)
             } ?: run {
@@ -87,7 +71,7 @@ class RssSortViewModel(
                 it.articleStyle = 0
             }
             execute {
-                rssRepository.updateSources(it)
+                appDb.rssSourceDao.update(it)
             }
         }
     }
@@ -99,14 +83,14 @@ class RssSortViewModel(
                 title = rssArticle.title,
                 readTime = System.currentTimeMillis()
             )
-            readRecordRepository.insert(rssReadRecord)
+            appDb.rssReadRecordDao.insertRecord(rssReadRecord)
         }
     }
 
     fun clearArticles() {
         execute {
             url?.let {
-                articleRepository.deleteByOrigin(it)
+                appDb.rssArticleDao.delete(it)
             }
             order = System.currentTimeMillis()
         }
@@ -121,22 +105,22 @@ class RssSortViewModel(
     }
 
     fun getRecords(): List<RssReadRecord> {
-        return readRecordRepository.getAll()
+        return appDb.rssReadRecordDao.getRecords()
     }
 
     fun countRecords(): Int {
-        return readRecordRepository.count()
+        return appDb.rssReadRecordDao.countRecords
     }
 
     fun deleteAllRecord() {
         execute {
-            readRecordRepository.deleteAll()
+            appDb.rssReadRecordDao.deleteAllRecord()
         }
     }
 
     fun updateRssSourceRedirectPolicy(sourceUrl: String, redirectPolicy: String) {
         execute {
-            rssRepository.updateRedirectPolicy(sourceUrl, redirectPolicy)
+            appDb.rssSourceDao.updateRedirectPolicy(sourceUrl, redirectPolicy)
             rssSource?.redirectPolicy = redirectPolicy
         }.onError {
             appCtx.toastOnUi("保存失败: ${it.localizedMessage}")

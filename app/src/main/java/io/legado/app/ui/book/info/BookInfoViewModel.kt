@@ -15,25 +15,15 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.BookType
 import io.legado.app.constant.EventBus
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.entities.readRecord.ReadRecordTimelineDay
 import io.legado.app.data.repository.BookGroupRepository
-import io.legado.app.data.repository.BookRepository
-import io.legado.app.data.repository.BookSourceRepository
-import io.legado.app.data.repository.HighlightTagRuleRepository
 import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.data.repository.RemoteBookRepository
-import io.legado.app.data.repository.SearchRepository
-import io.legado.app.domain.gateway.BookKnowledgeGateway
-import io.legado.app.domain.gateway.CoverSettingsGateway
-import io.legado.app.domain.gateway.OtherSettingsGateway
-import io.legado.app.domain.gateway.ThemeSettingsGateway
-import io.legado.app.domain.model.settings.CoverSettings
-import io.legado.app.domain.model.settings.OtherSettings
-import io.legado.app.domain.model.settings.ThemeSettings
 import io.legado.app.domain.usecase.ChangeBookSourceUseCase
 import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
 import io.legado.app.domain.usecase.ClearBookCacheUseCase
@@ -67,11 +57,11 @@ import io.legado.app.ui.main.MainIntent
 import io.legado.app.ui.widget.components.image.cover.buildCoverImageRequest
 import io.legado.app.utils.ArchiveUtils
 import io.legado.app.utils.GSON
-import io.legado.app.utils.HtmlFormatter
 import io.legado.app.utils.ImageSaveUtils
 import io.legado.app.utils.UrlUtil
 import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.postEvent
+import io.legado.app.utils.toastOnUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -85,14 +75,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,39 +92,13 @@ class BookInfoViewModel(
     private val changeBookSourceUseCase: ChangeBookSourceUseCase,
     private val clearBookCacheUseCase: ClearBookCacheUseCase,
     private val bookGroupRepository: BookGroupRepository,
-    private val bookRepository: BookRepository,
-    private val bookSourceRepository: BookSourceRepository,
-    private val searchRepository: SearchRepository,
-    private val highlightTagRuleRepository: HighlightTagRuleRepository,
     private val imageLoader: ImageLoader,
-    private val bookKnowledgeGateway: BookKnowledgeGateway,
-    private val themeSettingsGateway: ThemeSettingsGateway,
-    private val coverSettingsGateway: CoverSettingsGateway,
-    private val otherSettingsGateway: OtherSettingsGateway,
 ) : BaseViewModel(application) {
 
-    val allGroups = bookGroupRepository.flowSelect().map { it.toImmutableList() }
+    val allGroups = bookGroupRepository.flowAll()
 
-    // 仅保存“每本书/屏幕”状态；外观与其他设置不在此存储，避免整体重置时被抹掉。
-    private val _screenState = MutableStateFlow(BookInfoUiState())
-
-    // 设置类字段始终从各自 gateway（唯一 SSOT）派生叠加，重置屏幕状态无法影响它们。
-    val uiState: StateFlow<BookInfoUiState> = combine(
-        _screenState,
-        themeSettingsGateway.settings,
-        coverSettingsGateway.settings,
-        otherSettingsGateway.settings,
-    ) { screen, theme, cover, other ->
-        screen.withSettings(theme, cover, other)
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = BookInfoUiState().withSettings(
-            themeSettingsGateway.currentSettings,
-            coverSettingsGateway.currentSettings,
-            otherSettingsGateway.currentSettings,
-        ),
-    )
+    private val _uiState = MutableStateFlow(BookInfoUiState())
+    val uiState = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<BookInfoEffect>(extraBufferCapacity = 8)
     val effects = _effects.asSharedFlow()
@@ -180,7 +141,6 @@ class BookInfoViewModel(
     private var tocLoadFailed = false
     private var currentWebFiles: List<BookInfoWebFile> = emptyList()
     private var currentRelatedBooks: List<RelatedBooksUi> = emptyList()
-    private var currentCharacters: List<BookInfoCharacterUi> = emptyList()
     private var currentHighlightedTags: List<HighlightedTag> = emptyList()
     private var currentKindLabels: List<String> = emptyList()
     private var currentGroupNames: String? = null
@@ -198,7 +158,6 @@ class BookInfoViewModel(
     private var changeSourceCoroutine: Coroutine<*>? = null
     private var readRecordObserveJob: Job? = null
     private var relatedBooksLoadJob: Job? = null
-    private var characterLoadJob: Job? = null
 
     fun initData(intent: Intent) {
         initData(
@@ -219,6 +178,7 @@ class BookInfoViewModel(
     ) {
         val current = currentBook
         if (current != null) return
+        _uiState.value = BookInfoUiState() // 立即重置 UI 状态
         currentBook = if (!name.isNullOrBlank() && !author.isNullOrBlank()) {
             Book(
                 bookUrl = bookUrl,
@@ -232,17 +192,25 @@ class BookInfoViewModel(
         } else {
             null
         }
+        currentChapterList = emptyList()
+        currentWebFiles = emptyList()
+        currentRelatedBooks = emptyList()
+        currentKindLabels = emptyList()
+        currentGroupNames = null
+        currentHasCustomGroup = false
+        inBookshelf = false
+        bookSource = null
+        chapterChanged = false
         clearReadRecordObserve()
         relatedBooksLoadJob?.cancel()
-        characterLoadJob?.cancel()
         syncUiState()
         execute {
-            val dbBook = bookRepository.getBook(bookUrl)
+            val dbBook = appDb.bookDao.getBook(bookUrl)
             if (dbBook != null) {
                 inBookshelf = !dbBook.isNotShelf
                 dbBook
             } else {
-                val searchBook = searchRepository.getSearchBook(bookUrl)?.toBook()
+                val searchBook = appDb.searchBookDao.getSearchBook(bookUrl)?.toBook()
                 if (searchBook != null) {
                     inBookshelf = false
                     searchBook
@@ -258,11 +226,11 @@ class BookInfoViewModel(
             val source = if (book.isLocal) {
                 null
             } else {
-                bookSourceRepository.getBookSource(book.origin)
+                appDb.bookSourceDao.getBookSource(book.origin)
             }
             upBook(book, source)
         }.onError {
-            showMessage(it.localizedMessage ?: "未找到书籍")
+            context.toastOnUi(it.localizedMessage ?: "未找到书籍")
             emitEffect(BookInfoEffect.Finish(afterTransition = true))
         }
     }
@@ -270,15 +238,13 @@ class BookInfoViewModel(
     fun onIntent(intent: BookInfoIntent) {
         when (intent) {
             BookInfoIntent.DismissSheet -> dismissSheet()
-            is BookInfoIntent.UpdateVariable -> updateVariableDraft(intent.value)
-            BookInfoIntent.SaveVariable -> saveVariableDraft()
             BookInfoIntent.DismissDialog -> dismissDialog()
             is BookInfoIntent.MenuAction -> handleMenuAction(intent.action)
             is BookInfoIntent.AuthorClick -> onAuthorClick(intent.longClick)
             is BookInfoIntent.BookNameClick -> onBookNameClick(intent.longClick)
             BookInfoIntent.OriginClick -> onOriginClick()
             BookInfoIntent.DismissAppLogSheet -> {
-                _screenState.update { it.copy(showAppLogSheet = false) }
+                _uiState.update { it.copy(showAppLogSheet = false) }
             }
 
             BookInfoIntent.ReadClick -> onReadClick()
@@ -323,7 +289,7 @@ class BookInfoViewModel(
 
             is BookInfoIntent.AddSourceAsNewBook -> {
                 addToBookshelf(intent.book, intent.toc) {
-                    showMessage("已添加到书架")
+                    context.toastOnUi("已添加到书架")
                 }
             }
 
@@ -361,15 +327,6 @@ class BookInfoViewModel(
 
             is BookInfoIntent.RelatedBookClick -> onRelatedBookClick(intent.book)
             is BookInfoIntent.RelatedBooksMore -> onRelatedBooksMore(intent.title, intent.url)
-            is BookInfoIntent.CharacterClick -> openCharacterDetail(intent.characterId)
-            BookInfoIntent.AddCharacterClick -> openCharacterDetail(null)
-            BookInfoIntent.CharacterNetworkClick -> openCharacterNetwork()
-            BookInfoIntent.CharacterListClick -> openCharacterList()
-            BookInfoIntent.KnowledgeListClick -> openKnowledgeList()
-            BookInfoIntent.EventListClick -> openEventList()
-            is BookInfoIntent.SetDefaultBookTreeUri -> viewModelScope.launch {
-                otherSettingsGateway.update { it.copy(defaultBookTreeUri = intent.value) }
-            }
         }
     }
 
@@ -380,7 +337,7 @@ class BookInfoViewModel(
     }
 
     fun showAppLog() {
-        _screenState.update { it.copy(showAppLogSheet = true) }
+        _uiState.update { it.copy(showAppLogSheet = true) }
     }
 
     fun refreshCurrentBook() {
@@ -391,7 +348,7 @@ class BookInfoViewModel(
 
     fun onSourceEdited() {
         currentBook?.let { book ->
-            bookSource = bookSourceRepository.getBookSourceSync(book.origin)
+            bookSource = appDb.bookSourceDao.getBookSource(book.origin)
             syncUiState()
             refreshBook(book)
         }
@@ -400,11 +357,11 @@ class BookInfoViewModel(
     fun onInfoEdited() {
         currentBook?.bookUrl?.let { bookUrl ->
             execute {
-                val book = bookRepository.getBook(bookUrl) ?: return@execute null
+                val book = appDb.bookDao.getBook(bookUrl) ?: return@execute null
                 val source = if (book.isLocal) {
                     null
                 } else {
-                    bookSourceRepository.getBookSource(book.origin)
+                    appDb.bookSourceDao.getBookSource(book.origin)
                 }
                 book to source
             }.onSuccess {
@@ -425,7 +382,7 @@ class BookInfoViewModel(
         execute {
             book.durChapterIndex = result.first
             book.durChapterPos = result.second
-            bookRepository.update(book)
+            appDb.bookDao.update(book)
             book
         }.onSuccess {
             currentBook = it
@@ -450,7 +407,7 @@ class BookInfoViewModel(
     fun refreshShelfState() {
         val bookUrl = currentBook?.bookUrl ?: return
         execute {
-            bookRepository.getBook(bookUrl)
+            appDb.bookDao.getBook(bookUrl)
         }.onSuccess { dbBook ->
             val nextInBookshelf = dbBook != null && !dbBook.isNotShelf
             if (nextInBookshelf) {
@@ -460,9 +417,6 @@ class BookInfoViewModel(
                 inBookshelf = nextInBookshelf
                 syncUiState()
             }
-            loadBookCharacters(bookUrl)
-            loadBookKnowledge(bookUrl)
-            loadBookEvents(bookUrl)
         }
     }
 
@@ -485,7 +439,7 @@ class BookInfoViewModel(
             syncUiState(isTocLoading = true)
             loadBookInfo(book, canReName = false)
             if (!book.getSplitLongChapter()) {
-                showMessage(R.string.need_more_time_load_content)
+                context.toastOnUi(context.getString(R.string.need_more_time_load_content))
             }
         }
     }
@@ -495,27 +449,25 @@ class BookInfoViewModel(
         syncUiState()
     }
 
-    fun requestSourceVariableSheet() {
+    fun requestSourceVariableDialog() {
         execute {
             val source = bookSource ?: throw NoStackTraceException("书源不存在")
             val comment = source.getDisplayVariableComment("源变量可在js中通过source.getVariable()获取")
             val variable = source.getVariable()
-            BookInfoSheet.Variable(
-                io.legado.app.ui.widget.components.variable.VariableEditorUiState(
+            BookInfoEffect.ShowVariableDialog(
                 title = context.getString(R.string.set_source_variable),
                 key = source.getKey(),
-                    value = variable.orEmpty(),
+                variable = variable,
                 comment = comment,
-                )
             )
         }.onSuccess {
-            setSheet(it)
+            emitEffect(it)
         }.onError {
-            showMessage(it.localizedMessage ?: "书源不存在")
+            context.toastOnUi(it.localizedMessage ?: "书源不存在")
         }
     }
 
-    fun requestBookVariableSheet() {
+    fun requestBookVariableDialog() {
         execute {
             val source = bookSource ?: throw NoStackTraceException("书源不存在")
             val book = currentBook ?: throw NoStackTraceException("book is null")
@@ -523,18 +475,16 @@ class BookInfoViewModel(
             val comment = source.getDisplayVariableComment(
                 "书籍变量可在js中通过book.getVariable(\"custom\")获取"
             )
-            BookInfoSheet.Variable(
-                io.legado.app.ui.widget.components.variable.VariableEditorUiState(
+            BookInfoEffect.ShowVariableDialog(
                 title = context.getString(R.string.set_book_variable),
                 key = book.bookUrl,
-                    value = variable.orEmpty(),
+                variable = variable,
                 comment = comment,
-                )
             )
         }.onSuccess {
-            setSheet(it)
+            emitEffect(it)
         }.onError {
-            showMessage(it.localizedMessage ?: "书源不存在")
+            context.toastOnUi(it.localizedMessage ?: "书源不存在")
         }
     }
 
@@ -550,26 +500,13 @@ class BookInfoViewModel(
         }
     }
 
-    private fun updateVariableDraft(value: String) {
-        _screenState.update { state ->
-            val sheet = state.sheet as? BookInfoSheet.Variable ?: return@update state
-            state.copy(sheet = sheet.copy(editor = sheet.editor.copy(value = value)))
-        }
-    }
-
-    private fun saveVariableDraft() {
-        val editor = (_screenState.value.sheet as? BookInfoSheet.Variable)?.editor ?: return
-        setVariable(editor.key, editor.value)
-        dismissSheet()
-    }
-
     fun topBook() {
         currentBook?.let { book ->
             execute {
-                val minOrder = bookRepository.getMinOrder()
+                val minOrder = appDb.bookDao.minOrder
                 book.order = minOrder - 1
                 book.durChapterTime = System.currentTimeMillis()
-                bookRepository.update(book)
+                appDb.bookDao.update(book)
                 book
             }.onSuccess {
                 currentBook = it
@@ -584,19 +521,19 @@ class BookInfoViewModel(
         execute {
             setBusy(true)
             val newBook = remoteBookRepository.syncBookFromRemote(book)
-            bookRepository.delete(book)
-            bookRepository.insert(newBook)
+            appDb.bookDao.delete(book)
+            appDb.bookDao.insert(newBook)
             newBook
         }.onSuccess { newBook ->
             currentBook = newBook
             inBookshelf = true
             syncUiState(isTocLoading = true)
             loadChapter(newBook)
-            showMessage("同步完成")
+            context.toastOnUi("同步完成")
         }.onFinally {
             setBusy(false)
         }.onError {
-            showMessage(it.localizedMessage ?: "同步失败")
+            context.toastOnUi(it.localizedMessage)
         }
     }
 
@@ -611,7 +548,7 @@ class BookInfoViewModel(
         }.onFinally {
             setBusy(false)
         }.onError {
-            showMessage(it.localizedMessage ?: "操作失败")
+            context.toastOnUi(it.localizedMessage)
         }
     }
 
@@ -626,9 +563,9 @@ class BookInfoViewModel(
                     ReadManga.clearMangaChapter()
                 }
             }.onSuccess {
-                showMessage(R.string.clear_cache_success)
+                context.toastOnUi(R.string.clear_cache_success)
             }.onError {
-                showMessage("清理缓存出错\n${it.localizedMessage}")
+                context.toastOnUi("清理缓存出错\n${it.localizedMessage}")
             }
         }
     }
@@ -657,14 +594,14 @@ class BookInfoViewModel(
             }
         }.onSuccess { success ->
             if (success) {
-                showMessage("保存成功")
+                context.toastOnUi("保存成功")
             } else {
-                showMessage("保存失败")
+                context.toastOnUi("保存失败")
             }
         }.onFinally {
             setBusy(false)
         }.onError {
-            showMessage("保存出错: ${it.localizedMessage}")
+            context.toastOnUi("保存出错: ${it.localizedMessage}")
         }
     }
 
@@ -686,16 +623,16 @@ class BookInfoViewModel(
         book ?: return
         execute {
             if (book.order == 0) {
-                book.order = bookRepository.getMinOrder() - 1
+                book.order = appDb.bookDao.minOrder - 1
             }
-            bookRepository.getBook(book.name, book.author)?.let {
+            appDb.bookDao.getBook(book.name, book.author)?.let {
                 book.durChapterIndex = it.durChapterIndex
                 book.durChapterPos = it.durChapterPos
                 book.durChapterTitle = it.durChapterTitle
             }
             book.save()
-            if (ReadBook.isCurrentBook(book)) {
-                ReadBook.replaceCurrentBook(book)
+            if (ReadBook.book?.isSameNameAuthor(book) == true) {
+                ReadBook.book = book
             } else if (AudioPlay.book?.isSameNameAuthor(book) == true) {
                 AudioPlay.book = book
             }
@@ -711,7 +648,7 @@ class BookInfoViewModel(
 
     fun saveChapterList(success: (() -> Unit)? = null) {
         execute {
-            bookRepository.insertChapters(*currentChapterList.toTypedArray())
+            appDb.bookChapterDao.insert(*currentChapterList.toTypedArray())
         }.onSuccess {
             success?.invoke()
         }
@@ -722,21 +659,21 @@ class BookInfoViewModel(
         execute {
             book.removeType(BookType.notShelf)
             if (book.order == 0) {
-                book.order = bookRepository.getMinOrder() - 1
+                book.order = appDb.bookDao.minOrder - 1
             }
-            bookRepository.getBook(book.name, book.author)?.let {
+            appDb.bookDao.getBook(book.name, book.author)?.let {
                 book.durChapterIndex = it.durChapterIndex
                 book.durChapterPos = it.durChapterPos
                 book.durChapterTitle = it.durChapterTitle
             }
-            if (ReadBook.isCurrentBook(book)) {
-                ReadBook.replaceCurrentBook(book)
+            if (ReadBook.book?.isSameNameAuthor(book) == true) {
+                ReadBook.book = book
             } else if (AudioPlay.book?.isSameNameAuthor(book) == true) {
                 AudioPlay.book = book
             }
             book.save()
             SourceCallBack.callBackBook(SourceCallBack.ADD_BOOK_SHELF, bookSource, book)
-            bookRepository.insertChapters(*currentChapterList.toTypedArray())
+            appDb.bookChapterDao.insert(*currentChapterList.toTypedArray())
             book
         }.onSuccess {
             currentBook = it
@@ -750,10 +687,10 @@ class BookInfoViewModel(
         execute {
             book.removeType(BookType.notShelf)
             if (book.order == 0) {
-                book.order = bookRepository.getMinOrder() - 1
+                book.order = appDb.bookDao.minOrder - 1
             }
-            bookRepository.insert(book)
-            bookRepository.insertChapters(*toc.toTypedArray())
+            appDb.bookDao.insert(book)
+            appDb.bookChapterDao.insert(*toc.toTypedArray())
             book
         }.onSuccess {
             if (currentBook?.bookUrl == it.bookUrl) {
@@ -765,7 +702,7 @@ class BookInfoViewModel(
             success?.invoke()
         }.onError {
             AppLog.put("添加书籍到书架失败", it)
-            showMessage("添加书籍失败")
+            context.toastOnUi("添加书籍失败")
         }
     }
 
@@ -827,12 +764,12 @@ class BookInfoViewModel(
             val source = bookSource ?: run {
                 currentChapterList = emptyList()
                 syncUiState(isTocLoading = false)
-                showMessage(R.string.error_no_source)
+                context.toastOnUi(R.string.error_no_source)
                 return
             }
             WebBook.getBookInfo(scope, source, book, canReName = canReName)
                 .onSuccess(IO) { loadedBook ->
-                    val dbBook = bookRepository.getBook(loadedBook.name, loadedBook.author)
+                    val dbBook = appDb.bookDao.getBook(loadedBook.name, loadedBook.author)
                     if (!inBookshelf && dbBook != null && !dbBook.isNotShelf && dbBook.origin == loadedBook.origin) {
                         dbBook.updateTo(loadedBook)
                         inBookshelf = true
@@ -853,7 +790,7 @@ class BookInfoViewModel(
                     scheduleRelatedBooksLoad(loadedBook, source)
                 }.onError {
                     AppLog.put("获取书籍信息失败\n${it.localizedMessage}", it)
-                    showMessage(R.string.error_get_book_info)
+                    context.toastOnUi(R.string.error_get_book_info)
                     syncUiState(isTocLoading = false)
                 }
         }
@@ -883,7 +820,6 @@ class BookInfoViewModel(
             }
             currentChapterList = toc
             currentRelatedBooks = emptyList()
-            currentCharacters = emptyList()
             currentGroupNames = null
             currentHasCustomGroup = false
             currentKindLabels = emptyList()
@@ -899,22 +835,18 @@ class BookInfoViewModel(
         tocLoadFailed = false
         currentWebFiles = emptyList()
         currentRelatedBooks = emptyList()
-        currentCharacters = emptyList()
         currentKindLabels = emptyList()
         currentGroupNames = null
         currentHasCustomGroup = false
         bookSource = source
         syncUiState(isTocLoading = false)
-        loadBookCharacters(book.bookUrl)
-        loadBookKnowledge(book.bookUrl)
-        loadBookEvents(book.bookUrl)
         refreshMeta(book)
         upCoverByRule(book)
         if (book.tocUrl.isEmpty() && !book.isLocal) {
             loadBookInfo(book, runPreUpdateJs = inBookshelf, showLoading = false)
         } else {
             execute {
-                bookRepository.getChapters(book.bookUrl)
+                appDb.bookChapterDao.getChapterList(book.bookUrl)
             }.onSuccess { chapters ->
                 if (chapters.isNotEmpty()) {
                     currentChapterList = chapters
@@ -952,14 +884,14 @@ class BookInfoViewModel(
     private fun refreshMeta(book: Book) {
         execute {
             book.upKind()
-            val userGroupIds = bookGroupRepository.getIdsSum()
+            val userGroupIds = appDb.bookGroupDao.idsSum
             val groupAnd = userGroupIds and book.group
             val hasCustomGroup = book.group > 0L && groupAnd != 0L
-            val groupNames = bookGroupRepository.getGroupNames(book.group).joinToString(",")
+            val groupNames = appDb.bookGroupDao.getGroupNames(book.group).joinToString(",")
             val normalizedGroupNames = groupNames.ifBlank { null }
-            bookRepository.update(book)
+            appDb.bookDao.update(book)
             val finalKinds = book.getDisplayTagList()
-            val enabledRules = highlightTagRuleRepository.getEnabled()
+            val enabledRules = appDb.highlightTagRuleDao.getEnabled()
             val (highlighted, regular) = parseHighlightedTags(finalKinds, enabledRules)
             HighlightMeta(highlighted, regular, normalizedGroupNames, hasCustomGroup)
         }.onSuccess {
@@ -989,9 +921,9 @@ class BookInfoViewModel(
         if (book.isLocal) {
             execute(scope) {
                 LocalBook.getChapterList(book).also {
-                    bookRepository.update(book)
-                    bookRepository.deleteChaptersByBook(book.bookUrl)
-                    bookRepository.insertChapters(*it.toTypedArray())
+                    appDb.bookDao.update(book)
+                    appDb.bookChapterDao.delByBook(book.bookUrl)
+                    appDb.bookChapterDao.insert(*it.toTypedArray())
                     ReadBook.onChapterListUpdated(book)
                 }
             }.onSuccess {
@@ -1007,19 +939,19 @@ class BookInfoViewModel(
             val source = bookSource ?: run {
                 currentChapterList = emptyList()
                 syncUiState(isTocLoading = false)
-                showMessage(R.string.error_no_source)
+                context.toastOnUi(R.string.error_no_source)
                 return
             }
             val oldBook = book.copy()
             WebBook.getChapterList(scope, source, book, runPreUpdateJs)
                 .onSuccess(IO) { chapters ->
                     if (inBookshelf) {
-                        bookRepository.replace(oldBook, book)
+                        appDb.bookDao.replace(oldBook, book)
                         if (oldBook.bookUrl != book.bookUrl) {
                             BookHelp.updateCacheFolder(oldBook, book)
                         }
-                        bookRepository.deleteChaptersByBook(oldBook.bookUrl)
-                        bookRepository.insertChapters(*chapters.toTypedArray())
+                        appDb.bookChapterDao.delByBook(oldBook.bookUrl)
+                        appDb.bookChapterDao.insert(*chapters.toTypedArray())
                         ReadBook.onChapterListUpdated(book)
                     }
                     currentBook = book
@@ -1052,7 +984,7 @@ class BookInfoViewModel(
             syncUiState(isTocLoading = false)
         }.onError {
             currentWebFiles = emptyList()
-            showMessage("LoadWebFileError\n${it.localizedMessage}")
+            context.toastOnUi("LoadWebFileError\n${it.localizedMessage}")
             syncUiState(isTocLoading = false)
         }
     }
@@ -1069,11 +1001,7 @@ class BookInfoViewModel(
     private fun onShelfClick() {
         val book = currentBook ?: return
         if (inBookshelf) {
-            if (LocalConfig.bookInfoDeleteAlert) {
-                showDialog(BookInfoDialog.DeleteBook(book.isLocal))
-            } else {
-                deleteBook(LocalConfig.deleteBookOriginal)
-            }
+            showDialog(BookInfoDialog.DeleteBook(book.isLocal))
         } else if (book.isWebFile) {
             setSheet(BookInfoSheet.WebFiles(openAfterImport = false))
         } else {
@@ -1084,7 +1012,7 @@ class BookInfoViewModel(
     private fun onTocClick() {
         val book = currentBook ?: return
         if (currentChapterList.isEmpty()) {
-            showMessage(R.string.chapter_list_empty)
+            context.toastOnUi(R.string.chapter_list_empty)
             return
         }
         if (!inBookshelf) {
@@ -1128,7 +1056,7 @@ class BookInfoViewModel(
     private fun deleteBook(deleteOriginal: Boolean) {
         currentBook?.let { book ->
             LocalConfig.deleteBookOriginal = deleteOriginal
-            _screenState.update { it.copy(deleteOriginal = deleteOriginal) }
+            _uiState.update { it.copy(deleteOriginal = deleteOriginal) }
             SourceCallBack.callBackBook(SourceCallBack.DEL_BOOK_SHELF, bookSource, book)
             delBook(deleteOriginal) {
                 emitEffect(BookInfoEffect.Finish(resultCode = RESULT_OK))
@@ -1222,7 +1150,7 @@ class BookInfoViewModel(
             }
 
             BookInfoMenuAction.Upload -> uploadBook {
-                showMessage("上传成功")
+                context.toastOnUi("上传成功")
             }
             BookInfoMenuAction.SyncRemote -> syncFromRemote()
             BookInfoMenuAction.Refresh -> refreshCurrentBook()
@@ -1232,8 +1160,8 @@ class BookInfoViewModel(
             }
 
             BookInfoMenuAction.Top -> topBook()
-            BookInfoMenuAction.SetSourceVariable -> requestSourceVariableSheet()
-            BookInfoMenuAction.SetBookVariable -> requestBookVariableSheet()
+            BookInfoMenuAction.SetSourceVariable -> requestSourceVariableDialog()
+            BookInfoMenuAction.SetBookVariable -> requestBookVariableDialog()
             BookInfoMenuAction.CopyBookUrl -> emitEffect(
                 BookInfoEffect.RunSourceCallback(
                     event = SourceCallBack.CLICK_COPY_BOOK_URL,
@@ -1295,8 +1223,8 @@ class BookInfoViewModel(
     private fun onOriginClick() {
         val book = currentBook ?: return
         if (book.isLocal) return
-        if (!bookSourceRepository.has(book.origin)) {
-            showMessage(R.string.error_no_source)
+        if (!appDb.bookSourceDao.has(book.origin)) {
+            context.toastOnUi(R.string.error_no_source)
             return
         }
         emitEffect(BookInfoEffect.OpenBookSourceEdit(book.origin))
@@ -1309,7 +1237,7 @@ class BookInfoViewModel(
             }
         }.onError {
             AppLog.put("getArchiveEntriesName Error:\n${it.localizedMessage}", it)
-            showMessage("getArchiveEntriesName Error:\n${it.localizedMessage}")
+            context.toastOnUi("getArchiveEntriesName Error:\n${it.localizedMessage}")
         }.onSuccess {
             onSuccess.invoke(it)
         }
@@ -1333,7 +1261,7 @@ class BookInfoViewModel(
             success?.invoke(book)
         }.onError {
             AppLog.put("importArchiveBook Error:\n${it.localizedMessage}", it)
-            showMessage("importArchiveBook Error:\n${it.localizedMessage}")
+            context.toastOnUi("importArchiveBook Error:\n${it.localizedMessage}")
         }
     }
 
@@ -1364,7 +1292,7 @@ class BookInfoViewModel(
                 is NoBooksDirException -> emitEffect(BookInfoEffect.OpenSelectBooksDir)
                 else -> {
                     AppLog.put("ImportWebFileError\n${it.localizedMessage}", it)
-                    showMessage("ImportWebFileError\n${it.localizedMessage}")
+                    context.toastOnUi("ImportWebFileError\n${it.localizedMessage}")
                 }
             }
         }.onFinally {
@@ -1402,7 +1330,7 @@ class BookInfoViewModel(
             }.collectLatest { (totalTime, timelineDays) ->
                 currentReadRecordTotalTime = totalTime
                 currentReadRecordTimelineDays = timelineDays
-                _screenState.update {
+                _uiState.update {
                     it.copy(
                         readRecordTotalTime = currentReadRecordTotalTime,
                         readRecordTimelineDays = currentReadRecordTimelineDays
@@ -1425,7 +1353,7 @@ class BookInfoViewModel(
     }
 
     private fun setSheet(sheet: BookInfoSheet) {
-        _screenState.update { it.copy(sheet = sheet) }
+        _uiState.update { it.copy(sheet = sheet) }
     }
 
     private fun dismissDialog() {
@@ -1433,22 +1361,21 @@ class BookInfoViewModel(
     }
 
     private fun showDialog(dialog: BookInfoDialog?) {
-        _screenState.update { it.copy(dialog = dialog) }
+        _uiState.update { it.copy(dialog = dialog) }
     }
 
     private fun setBusy(isBusy: Boolean) {
-        _screenState.update { it.copy(isBusy = isBusy) }
+        _uiState.update { it.copy(isBusy = isBusy) }
     }
 
-    private fun syncUiState(isTocLoading: Boolean = _screenState.value.isTocLoading) {
-        _screenState.update {
+    private fun syncUiState(isTocLoading: Boolean = _uiState.value.isTocLoading) {
+        _uiState.update {
             it.copy(
                 book = currentBook?.toBookInfoBookUi(),
                 hasChapters = currentChapterList.isNotEmpty(),
                 tocLoadFailed = tocLoadFailed,
                 webFiles = currentWebFiles,
                 relatedBooks = currentRelatedBooks.toImmutableList(),
-                characters = currentCharacters.toImmutableList(),
                 highlightedTags = currentHighlightedTags,
                 kindLabels = currentKindLabels,
                 groupNames = currentGroupNames,
@@ -1485,138 +1412,6 @@ class BookInfoViewModel(
                 exploreUrl = resolvedUrl,
             )
         )
-    }
-
-    private fun openCharacterDetail(characterId: String?) {
-        val bookUrl = currentBook?.bookUrl ?: return
-        emitEffect(BookInfoEffect.OpenCharacterDetail(bookUrl, characterId))
-    }
-
-    private fun openCharacterNetwork() {
-        val bookUrl = currentBook?.bookUrl ?: return
-        emitEffect(BookInfoEffect.OpenCharacterNetwork(bookUrl))
-    }
-
-    private fun openKnowledgeList() {
-        val bookUrl = currentBook?.bookUrl ?: return
-        emitEffect(BookInfoEffect.OpenKnowledgeList(bookUrl))
-    }
-
-    private fun openCharacterList() {
-        val bookUrl = currentBook?.bookUrl ?: return
-        emitEffect(BookInfoEffect.OpenCharacterList(bookUrl))
-    }
-
-    private fun openEventList() {
-        val bookUrl = currentBook?.bookUrl ?: return
-        emitEffect(BookInfoEffect.OpenEventList(bookUrl))
-    }
-
-    private var knowledgeLoadJob: Job? = null
-    private var eventLoadJob: Job? = null
-    private var currentKnowledgeEntries: List<BookInfoKnowledgeUi> = emptyList()
-    private var currentRecentEvents: List<BookInfoEventUi> = emptyList()
-
-    private fun loadBookCharacters(bookUrl: String) {
-        characterLoadJob?.cancel()
-        characterLoadJob = viewModelScope.launch {
-            val roleOrder = mapOf(
-                io.legado.app.data.entities.BookCharacterProfile.ROLE_MALE_LEAD to 0,
-                io.legado.app.data.entities.BookCharacterProfile.ROLE_FEMALE_LEAD to 1,
-                io.legado.app.data.entities.BookCharacterProfile.ROLE_MALE_SUPPORTING to 2,
-                io.legado.app.data.entities.BookCharacterProfile.ROLE_FEMALE_SUPPORTING to 3,
-            )
-            val characters = try {
-                withContext(IO) {
-                    bookKnowledgeGateway.getCharacterProfiles(bookUrl, limit = 50)
-                }.sortedBy { roleOrder[it.role] ?: 99 }
-                    .map {
-                        val tags = GSON.fromJsonArray<String>(it.tagsJson).getOrNull().orEmpty()
-                        BookInfoCharacterUi(
-                            id = it.id,
-                            name = it.name,
-                            avatarUri = it.avatarUri,
-                            role = it.role,
-                            tags = tags.joinToString(" | "),
-                            summary = it.summary,
-                        )
-                    }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                emptyList()
-            }
-            if (currentBook?.bookUrl != bookUrl) return@launch
-            currentCharacters = characters
-            _screenState.update {
-                it.copy(characters = currentCharacters.toImmutableList())
-            }
-        }
-    }
-
-    private fun loadBookKnowledge(bookUrl: String) {
-        knowledgeLoadJob?.cancel()
-        knowledgeLoadJob = viewModelScope.launch {
-            val entries = try {
-                withContext(IO) {
-                    bookKnowledgeGateway.searchKnowledgeEntries(bookUrl, "", null, null, 10)
-                }.map {
-                    BookInfoKnowledgeUi(
-                        id = it.id,
-                        type = it.type,
-                        title = it.title,
-                        summary = it.content.take(80),
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                emptyList()
-            }
-            if (currentBook?.bookUrl != bookUrl) return@launch
-            currentKnowledgeEntries = entries
-            _screenState.update {
-                it.copy(knowledgeEntries = currentKnowledgeEntries.toImmutableList())
-            }
-        }
-    }
-
-    private fun loadBookEvents(bookUrl: String) {
-        eventLoadJob?.cancel()
-        eventLoadJob = viewModelScope.launch {
-            val events = try {
-                withContext(IO) {
-                    bookKnowledgeGateway.getCharacterEvents(bookUrl, null, null, 10)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                emptyList()
-            }
-            if (currentBook?.bookUrl != bookUrl) return@launch
-            val profiles = try {
-                withContext(IO) {
-                    bookKnowledgeGateway.getCharacterProfiles(bookUrl, 200)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                emptyList()
-            }
-            val nameMap = profiles.associate { it.id to it.name }
-            currentRecentEvents = events.map { event ->
-                BookInfoEventUi(
-                    id = event.id,
-                    chapterTitle = event.chapterTitle,
-                    eventTimeText = event.eventTimeText,
-                    content = event.content.take(80),
-                    characterName = nameMap[event.characterId].orEmpty(),
-                )
-            }
-            _screenState.update {
-                it.copy(recentEvents = currentRecentEvents.toImmutableList())
-            }
-        }
     }
 
     private fun scheduleRelatedBooksLoad(
@@ -1709,12 +1504,6 @@ class BookInfoViewModel(
         return WebBook.exploreBookWithResolvedUrl(source, url, 1, book)
     }
 
-    private fun showMessage(resId: Int) = showMessage(context.getString(resId))
-
-    private fun showMessage(message: String) {
-        emitEffect(BookInfoEffect.ShowMessage(message))
-    }
-
     private fun emitEffect(effect: BookInfoEffect) {
         _effects.tryEmit(effect)
     }
@@ -1739,7 +1528,7 @@ class BookInfoViewModel(
             durChapterIndex = durChapterIndex,
             durChapterPos = durChapterPos,
             remark = remark,
-            displayIntro = HtmlFormatter.formatDisplayText(getDisplayIntro()),
+            displayIntro = getDisplayIntro(),
         )
     }
 
@@ -1759,24 +1548,6 @@ class BookInfoViewModel(
         }
     }
 }
-
-/**
- * 把三类设置（各自的 SSOT）叠加到屏幕状态上，得到完整的 UI 状态。
- * 纯函数：设置字段只来自参数，与屏幕状态如何重置无关。
- */
-internal fun BookInfoUiState.withSettings(
-    theme: ThemeSettings,
-    cover: CoverSettings,
-    other: OtherSettings,
-): BookInfoUiState = copy(
-    bookInfoFollowCoverColor = theme.bookInfoFollowCoverColor,
-    bookInfoNetworkCoverBackground = theme.bookInfoNetworkCoverBackground,
-    bookInfoDefaultCoverBackground = theme.bookInfoDefaultCoverBackground,
-    loadCoverOnlyOnWifi = cover.loadOnlyOnWifi,
-    defaultCover = cover.defaultCover,
-    defaultCoverDark = cover.defaultCoverDark,
-    showMangaUi = other.showMangaUi,
-)
 
 private val BookInfoWebFile.suffix: String
     get() = UrlUtil.getSuffix(name)

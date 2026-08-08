@@ -3,16 +3,12 @@ package io.legado.app.ui.book.manage
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
@@ -29,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmarks
@@ -42,12 +37,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,7 +52,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -68,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.constant.IntentAction
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
@@ -86,11 +79,11 @@ import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LegadoTheme.composeEngine
 import io.legado.app.ui.theme.ThemeResolver
 import io.legado.app.ui.theme.adaptiveContentPadding
+import io.legado.app.ui.theme.adaptiveHorizontalPadding
 import io.legado.app.ui.widget.components.AppFloatingActionButtonMenu
 import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.FabMenuItem
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
-import io.legado.app.ui.widget.components.button.series.MediumTonalButton
 import io.legado.app.ui.widget.components.button.series.SmallTonalButton
 import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.card.ReorderableSelectionItem
@@ -106,11 +99,10 @@ import io.legado.app.ui.widget.components.log.AppLogSheet
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenu
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
-import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressIndicator
 import io.legado.app.ui.widget.components.reorderAccessibility
-import io.legado.app.ui.widget.components.settingItem.TinyClickableSettingItem
-import io.legado.app.ui.widget.components.settingItem.TinyDropdownSettingItem
-import io.legado.app.ui.widget.components.settingItem.TinySwitchSettingItem
+import io.legado.app.ui.widget.components.modalBottomSheet.OptionCard
+import io.legado.app.ui.widget.components.modalBottomSheet.OptionSheet
+import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressIndicator
 import io.legado.app.ui.widget.components.text.AppText
 import io.legado.app.ui.widget.components.topbar.TopBarActionButton
 import io.legado.app.utils.ACache
@@ -163,8 +155,7 @@ private fun BookshelfManageScreen(
     var showFilePickerSheet by remember { mutableStateOf(false) }
     var showDownloadAllConfirmDialog by remember { mutableStateOf(false) }
     var showBatchDownloadConfirmDialog by remember { mutableStateOf(false) }
-    var showExportSheet by remember { mutableStateOf(false) }
-    var showExportSettings by remember { mutableStateOf(false) }
+    var showExportTypeDialog by remember { mutableStateOf(false) }
     var showExportFileNameDialog by remember { mutableStateOf(false) }
     var showCharsetDialog by remember { mutableStateOf(false) }
     var showLogSheet by remember { mutableStateOf(false) }
@@ -182,8 +173,8 @@ private fun BookshelfManageScreen(
     var pendingDeleteBookUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     var fabMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var pendingExportBookUrl by remember { mutableStateOf<String?>(null) }
+    var pendingExportAll by remember { mutableStateOf(false) }
     var pendingExportSelection by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var exportSheetBookUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     var customExportPath by remember { mutableStateOf("") }
     var customExportBook by remember { mutableStateOf<Book?>(null) }
     var customExportAllChapter by remember { mutableStateOf(false) }
@@ -212,9 +203,6 @@ private fun BookshelfManageScreen(
     val exportFileNameHintText = stringResource(R.string.export_file_name_template_hint)
     val exportFileNameHelpText = stringResource(R.string.export_file_name_template_help)
     val booksByUrl = remember(state.books) { state.books.associateBy { it.bookUrl } }
-    val exportSheetBooks = remember(exportSheetBookUrls, booksByUrl) {
-        exportSheetBookUrls.mapNotNull(booksByUrl::get)
-    }
     val userGroups = remember(state.groupList) { state.groupList.filter { it.groupId > 0L } }
 
     val groupNameResolver: (Book) -> String = remember(userGroups, noGroupText) {
@@ -301,6 +289,12 @@ private fun BookshelfManageScreen(
             }
             return@rememberLauncherForActivityResult
         }
+        if (pendingExportAll) {
+            state.books.forEach { book ->
+                startExport(context, dirPath, book, state.exportConfig.exportType)
+            }
+            return@rememberLauncherForActivityResult
+        }
         val bookUrl = pendingExportBookUrl ?: return@rememberLauncherForActivityResult
         val book = booksByUrl[bookUrl] ?: return@rememberLauncherForActivityResult
         if (state.exportConfig.isCustomEpubExportEnabled) {
@@ -331,24 +325,22 @@ private fun BookshelfManageScreen(
 
     fun selectExportFolder(
         bookUrl: String? = null,
+        forAll: Boolean = false,
         selection: Set<String> = emptySet()
     ) {
         pendingExportBookUrl = bookUrl
+        pendingExportAll = forAll
         pendingExportSelection = selection
         showFilePickerSheet = true
     }
 
-    fun startExportForBooks(books: List<Book>) {
-        if (books.isEmpty()) return
+    fun exportBook(book: Book) {
         val path = ACache.get().getAsString(exportBookPathKey)
         if (path.isNullOrEmpty() || !FileDoc.fromDir(path).checkWrite()) {
-            when (books.size) {
-                1 -> selectExportFolder(books.single().bookUrl)
-                else -> selectExportFolder(selection = books.mapTo(linkedSetOf()) { it.bookUrl })
-            }
-        } else if (state.exportConfig.isCustomEpubExportEnabled && books.size == 1) {
+            selectExportFolder(book.bookUrl)
+        } else if (state.exportConfig.isCustomEpubExportEnabled) {
             customExportPath = path
-            customExportBook = books.single()
+            customExportBook = book
             customExportAllChapter = false
             customEpubScopeInput = ""
             customEpubScopeError = null
@@ -356,24 +348,33 @@ private fun BookshelfManageScreen(
             customEpisodeExportNameInput = state.exportConfig.episodeExportFileName
             showCustomExportDialog = true
         } else {
-            books.forEach { book ->
+            startExport(context, path, book, state.exportConfig.exportType)
+        }
+    }
+
+    fun exportAll() {
+        val path = ACache.get().getAsString(exportBookPathKey)
+        if (path.isNullOrEmpty()) {
+            selectExportFolder(forAll = true)
+        } else {
+            state.books.forEach { book ->
                 startExport(context, path, book, state.exportConfig.exportType)
             }
         }
     }
 
-    fun showExportSheetFor(books: List<Book>) {
-        exportSheetBookUrls = books.mapTo(linkedSetOf()) { it.bookUrl }
-        showExportSettings = false
-        showExportSheet = exportSheetBookUrls.isNotEmpty()
-    }
-
-    fun exportAll() {
-        showExportSheetFor(state.books)
-    }
-
     fun exportSelected() {
-        showExportSheetFor(selectedBookUrls.mapNotNull(booksByUrl::get))
+        if (selectedBookUrls.isEmpty()) return
+        val path = ACache.get().getAsString(exportBookPathKey)
+        if (path.isNullOrEmpty() || !FileDoc.fromDir(path).checkWrite()) {
+            selectExportFolder(selection = selectedBookUrls)
+        } else {
+            selectedBookUrls.forEach { bookUrl ->
+                booksByUrl[bookUrl]?.let { book ->
+                    startExport(context, path, book, state.exportConfig.exportType)
+                }
+            }
+        }
     }
     fun resolveSelectionGroupMask(): Long {
         val targetBooks = selectedBookUrls.mapNotNull { booksByUrl[it] }
@@ -499,6 +500,7 @@ private fun BookshelfManageScreen(
             }
         },
         dropDownMenuContent = { dismiss ->
+            var showCharsetMenu by remember { mutableStateOf(false) }
             RoundDropdownMenuItem(
                 text = stringResource(R.string.download_all),
                 onClick = {
@@ -513,6 +515,118 @@ private fun BookshelfManageScreen(
             RoundDropdownMenuItem(
                 text = stringResource(R.string.export_all),
                 onClick = { dismiss(); exportAll() }
+            )
+            PillDivider()
+            RoundDropdownMenuItem(
+                text = stringResource(R.string.export_folder),
+                onClick = { dismiss(); selectExportFolder() }
+            )
+            RoundDropdownMenuItem(
+                text = stringResource(R.string.export_file_name),
+                onClick = {
+                    dismiss()
+                    exportFileNameInput = state.exportConfig.bookExportFileName.orEmpty()
+                    showExportFileNameDialog = true
+                }
+            )
+            RoundDropdownMenuItem(
+                text = "${stringResource(R.string.export_type)} (${exportTypes.getOrElse(state.exportConfig.exportType) { exportTypes[0] }})",
+                onClick = {
+                    dismiss()
+                    showExportTypeDialog = true
+                }
+            )
+            Box {
+                RoundDropdownMenuItem(
+                    text = "${stringResource(R.string.export_charset)} (${state.exportConfig.exportCharset})",
+                    onClick = { showCharsetMenu = true }
+                )
+                RoundDropdownMenu(
+                    expanded = showCharsetMenu,
+                    onDismissRequest = { showCharsetMenu = false }
+                ) { subDismiss ->
+                    commonCharsets.forEach { charset ->
+                        RoundDropdownMenuItem(
+                            text = charset,
+                            isSelected = state.exportConfig.exportCharset == charset,
+                            onClick = {
+                                viewModel.dispatch(BookshelfManageScreenIntent.SetExportCharset(charset))
+                                subDismiss()
+                                dismiss()
+                            }
+                        )
+                    }
+                    PillDivider()
+                    RoundDropdownMenuItem(
+                        text = "自定义...",
+                        onClick = {
+                            subDismiss()
+                            exportCharsetInput = state.exportConfig.exportCharset
+                            showCharsetDialog = true
+                        }
+                    )
+                }
+            }
+            PillDivider()
+            RoundDropdownMenuItem(
+                text = "替换净化",
+                isSelected = state.exportConfig.exportUseReplace,
+                onClick = {
+                    dismiss()
+                    viewModel.dispatch(
+                        BookshelfManageScreenIntent.SetExportUseReplace(!state.exportConfig.exportUseReplace)
+                    )
+                }
+            )
+            RoundDropdownMenuItem(
+                text = "自定义导出",
+                isSelected = state.exportConfig.enableCustomExport,
+                onClick = {
+                    dismiss()
+                    viewModel.dispatch(
+                        BookshelfManageScreenIntent.SetEnableCustomExport(!state.exportConfig.enableCustomExport)
+                    )
+                }
+            )
+            RoundDropdownMenuItem(
+                text = "导出包含章节名",
+                isSelected = !state.exportConfig.exportNoChapterName,
+                onClick = {
+                    dismiss()
+                    viewModel.dispatch(
+                        BookshelfManageScreenIntent.SetExportNoChapterName(!state.exportConfig.exportNoChapterName)
+                    )
+                }
+            )
+            RoundDropdownMenuItem(
+                text = "导出到WebDav",
+                isSelected = state.exportConfig.exportToWebDav,
+                onClick = {
+                    dismiss()
+                    viewModel.dispatch(
+                        BookshelfManageScreenIntent.SetExportToWebDav(!state.exportConfig.exportToWebDav)
+                    )
+                }
+            )
+            RoundDropdownMenuItem(
+                text = "导出插图文件",
+                isSelected = state.exportConfig.exportPictureFile,
+                onClick = {
+                    dismiss()
+                    viewModel.dispatch(
+                        BookshelfManageScreenIntent.SetExportPictureFile(!state.exportConfig.exportPictureFile)
+                    )
+                }
+            )
+            RoundDropdownMenuItem(
+                text = "并行导出",
+                isSelected = state.exportConfig.parallelExportBook,
+                onClick = {
+                    dismiss()
+                    viewModel.dispatch(
+                        BookshelfManageScreenIntent.SetParallelExportBook(!state.exportConfig.parallelExportBook)
+                    )
+                }
             )
             PillDivider()
             RoundDropdownMenuItem(
@@ -598,13 +712,11 @@ private fun BookshelfManageScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp, horizontal = 4.dp),
+                                .adaptiveHorizontalPadding(vertical = 12.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Column(
@@ -613,27 +725,14 @@ private fun BookshelfManageScreen(
                                 ) {
                                     AppText(
                                         text = book.name,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .clickable {
-                                                viewModel.dispatch(
-                                                    BookshelfManageScreenIntent.OpenBookInfoPreview(
-                                                        book,
-                                                        true
-                                                    )
-                                                )
-                                            }
-                                            .padding(horizontal = 4.dp),
                                         style = LegadoTheme.typography.titleSmallEmphasized,
                                         maxLines = 1
                                     )
                                     AppText(
-                                        modifier = Modifier.padding(horizontal = 4.dp),
                                         text = book.getRealAuthor(),
                                         style = LegadoTheme.typography.bodySmall
                                     )
                                     AppText(
-                                        modifier = Modifier.padding(horizontal = 4.dp),
                                         text = "${groupNameResolver(book)} | ${book.originName.ifBlank { book.origin }}",
                                         style = LegadoTheme.typography.labelSmallEmphasized.copy(color = LegadoTheme.colorScheme.primary)
                                     )
@@ -653,69 +752,27 @@ private fun BookshelfManageScreen(
                                     }
                                 )
                             }
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (downloadFailureText != null) {
+                                    AppText(
+                                        text = downloadFailureText,
+                                        modifier = Modifier.weight(1f),
+                                        style = LegadoTheme.typography.labelSmall,
+                                        color = LegadoTheme.colorScheme.error,
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    SmallTonalButton(
-                                        onClick = {
-                                            if (!book.isLocal) {
-                                                viewModel.dispatch(BookshelfManageScreenIntent.ToggleBookDownload(book))
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        icon = if (isDownloading) Icons.Default.Stop else Icons.Default.Download,
-                                        text = if (isDownloading) "停止" else "下载",
-                                        contentColor = LegadoTheme.colorScheme.onSurfaceVariant.copy(
-                                            alpha = 0.8f
-                                        )
-                                    )
-                                    VerticalDivider(
-                                        modifier = Modifier
-                                            .height(16.dp)
-                                            .padding(horizontal = 4.dp),
-                                        color = LegadoTheme.colorScheme.outlineVariant
-                                    )
-                                    SmallTonalButton(
-                                        onClick = { showExportSheetFor(listOf(book)) },
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Default.Upload,
-                                        text = "导出",
-                                        contentColor = LegadoTheme.colorScheme.onSurfaceVariant.copy(
-                                            alpha = 0.8f
-                                        )
-                                    )
-                                    VerticalDivider(
-                                        modifier = Modifier
-                                            .height(16.dp)
-                                            .padding(horizontal = 4.dp),
-                                        color = LegadoTheme.colorScheme.outlineVariant
-                                    )
-                                    SmallTonalButton(
-                                        onClick = {
-                                            pendingMoveGroupBookUrl = book.bookUrl
-                                            groupPickerCurrentGroupId = book.group.coerceAtLeast(0L)
-                                            showGroupSelectSheet = true
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Default.Bookmarks,
-                                        text = "分组",
-                                        contentColor = LegadoTheme.colorScheme.onSurfaceVariant.copy(
-                                            alpha = 0.8f
-                                        )
-                                    )
-                                    VerticalDivider(
-                                        modifier = Modifier
-                                            .height(16.dp)
-                                            .padding(horizontal = 4.dp),
-                                        color = LegadoTheme.colorScheme.outlineVariant
-                                    )
                                     RoundDropdownMenu(
                                         expanded = moreMenuBookUrl == book.bookUrl,
                                         onDismissRequest = { moreMenuBookUrl = null }
@@ -749,21 +806,32 @@ private fun BookshelfManageScreen(
                                         )
                                     }
                                     SmallTonalButton(
-                                        onClick = { moreMenuBookUrl = book.bookUrl },
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Default.MoreVert,
-                                        text = "更多",
-                                        contentColor = LegadoTheme.colorScheme.onSurfaceVariant.copy(
-                                            alpha = 0.8f
-                                        )
+                                        onClick = {
+                                            if (!book.isLocal) {
+                                                viewModel.dispatch(BookshelfManageScreenIntent.ToggleBookDownload(book))
+                                            }
+                                        },
+                                        icon = if (isDownloading) Icons.Default.Stop else Icons.Default.Download,
+                                        contentDescription = stringResource(R.string.action_download)
                                     )
-                                }
-                                if (downloadFailureText != null) {
-                                    AppText(
-                                        text = downloadFailureText,
-                                        style = LegadoTheme.typography.labelSmall,
-                                        color = LegadoTheme.colorScheme.error,
-                                        maxLines = 1
+                                    SmallTonalButton(
+                                        onClick = { exportBook(book) },
+                                        icon = Icons.Default.Upload,
+                                        contentDescription = stringResource(R.string.upload_to_remote)
+                                    )
+                                    SmallTonalButton(
+                                        onClick = {
+                                            pendingMoveGroupBookUrl = book.bookUrl
+                                            groupPickerCurrentGroupId = book.group.coerceAtLeast(0L)
+                                            showGroupSelectSheet = true
+                                        },
+                                        icon = Icons.Default.Bookmarks,
+                                        contentDescription = stringResource(R.string.group)
+                                    )
+                                    SmallTonalButton(
+                                        onClick = { moreMenuBookUrl = book.bookUrl },
+                                        icon = Icons.Default.MoreVert,
+                                        contentDescription = stringResource(R.string.more_menu)
                                     )
                                 }
                             }
@@ -797,7 +865,6 @@ private fun BookshelfManageScreen(
     BookSourcePickerSheet(
         show = showBatchSourcePickerSheet,
         title = "选择目标书源",
-        sources = state.bookSources,
         onDismissRequest = { showBatchSourcePickerSheet = false },
         onConfirm = { sources ->
             pendingBatchSources = sources
@@ -1018,181 +1085,20 @@ private fun BookshelfManageScreen(
         onDismiss = { showDownloadAllConfirmDialog = false }
     )
 
-    AppModalBottomSheet(
-        show = showExportSheet,
-        onDismissRequest = {
-            showExportSettings = false
-            showExportSheet = false
-        },
-        title = if (showExportSettings) "导出设置" else stringResource(R.string.export),
-        startAction = {
-            MediumTonalButton(
-                onClick = { showExportSettings = !showExportSettings },
-                icon = if (showExportSettings) Icons.Default.Upload else Icons.Default.Settings,
-                contentDescription = if (showExportSettings) stringResource(R.string.export) else "导出设置",
-            )
-        },
+    OptionSheet(
+        show = showExportTypeDialog,
+        onDismissRequest = { showExportTypeDialog = false },
+        title = stringResource(R.string.export_type)
     ) {
-        AnimatedContent(
-            targetState = showExportSettings,
-            transitionSpec = {
-                fadeIn() togetherWith fadeOut() using SizeTransform(clip = false)
-            },
-            label = "ExportSheetPage",
-        ) { settings ->
-            if (settings) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    item {
-                        TinyDropdownSettingItem(
-                            title = stringResource(R.string.export_type),
-                            selectedValue = state.exportConfig.exportType.toString(),
-                            displayEntries = exportTypes.toTypedArray(),
-                            entryValues = exportTypes.indices.map(Int::toString).toTypedArray(),
-                            onValueChange = { type ->
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetExportType(
-                                        type.toInt()
-                                    )
-                                )
-                            },
-                        )
-                    }
-                    item {
-                        TinyDropdownSettingItem(
-                            title = stringResource(R.string.export_charset),
-                            selectedValue = state.exportConfig.exportCharset,
-                            displayEntries = commonCharsets.toTypedArray(),
-                            entryValues = commonCharsets.toTypedArray(),
-                            onValueChange = { charset ->
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetExportCharset(charset)
-                                )
-                            },
-                        )
-                    }
-                    item {
-                        TinyClickableSettingItem(
-                            title = "自定义字符集",
-                            description = state.exportConfig.exportCharset,
-                            onClick = {
-                                exportCharsetInput =
-                                    state.exportConfig.exportCharset; showCharsetDialog = true
-                            })
-                    }
-                    item {
-                        TinyClickableSettingItem(
-                            title = stringResource(R.string.export_folder),
-                            description = ACache.get().getAsString(exportBookPathKey) ?: "未选择",
-                            onClick = { selectExportFolder() })
-                    }
-                    item {
-                        TinyClickableSettingItem(
-                            title = stringResource(R.string.export_file_name),
-                            description = state.exportConfig.bookExportFileName.orEmpty(),
-                            onClick = {
-                                exportFileNameInput =
-                                    state.exportConfig.bookExportFileName.orEmpty(); showExportFileNameDialog =
-                                true
-                            })
-                    }
-                    item {
-                        TinySwitchSettingItem(
-                            title = "替换净化",
-                            checked = state.exportConfig.exportUseReplace,
-                            onCheckedChange = {
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetExportUseReplace(it)
-                                )
-                            })
-                    }
-                    item {
-                        TinySwitchSettingItem(
-                            title = "自定义导出",
-                            checked = state.exportConfig.enableCustomExport,
-                            onCheckedChange = {
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetEnableCustomExport(it)
-                                )
-                            })
-                    }
-                    item {
-                        TinySwitchSettingItem(
-                            title = "导出包含章节名",
-                            checked = !state.exportConfig.exportNoChapterName,
-                            onCheckedChange = {
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetExportNoChapterName(!it)
-                                )
-                            })
-                    }
-                    item {
-                        TinySwitchSettingItem(
-                            title = "导出到WebDav",
-                            checked = state.exportConfig.exportToWebDav,
-                            onCheckedChange = {
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetExportToWebDav(it)
-                                )
-                            })
-                    }
-                    item {
-                        TinySwitchSettingItem(
-                            title = "导出插图文件",
-                            checked = state.exportConfig.exportPictureFile,
-                            onCheckedChange = {
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetExportPictureFile(it)
-                                )
-                            })
-                    }
-                    item {
-                        TinySwitchSettingItem(
-                            title = "并行导出",
-                            checked = state.exportConfig.parallelExportBook,
-                            onCheckedChange = {
-                                viewModel.dispatch(
-                                    BookshelfManageScreenIntent.SetParallelExportBook(it)
-                                )
-                            })
-                    }
+        exportTypes.forEachIndexed { index, type ->
+            OptionCard(
+                icon = if (type == "epub") Icons.Default.Upload else Icons.Default.Download,
+                text = type,
+                onClick = {
+                    viewModel.dispatch(BookshelfManageScreenIntent.SetExportType(index))
+                    showExportTypeDialog = false
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AppText(
-                        text = "本次导出（${exportSheetBooks.size} 本）",
-                        style = LegadoTheme.typography.titleSmallEmphasized,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(exportSheetBooks, key = { it.bookUrl }) { book ->
-                            AppText(
-                                text = book.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                            )
-                        }
-                    }
-                    MediumTonalButton(
-                        onClick = {
-                            showExportSheet = false; startExportForBooks(exportSheetBooks)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        icon = Icons.Default.Upload,
-                        text = stringResource(R.string.export),
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -1382,10 +1288,11 @@ private fun BookshelfManageScreen(
 private fun BookSourcePickerSheet(
     show: Boolean,
     title: String,
-    sources: List<BookSourcePart>,
     onDismissRequest: () -> Unit,
     onConfirm: (List<BookSource>) -> Unit,
 ) {
+    val sources by appDb.bookSourceDao.flowEnabled()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     var searchKey by rememberSaveable(show) { mutableStateOf("") }
     var selectedSources by remember(show) { mutableStateOf<List<BookSourcePart>>(emptyList()) }
     val selectedUrls = remember(selectedSources) {
@@ -1418,12 +1325,12 @@ private fun BookSourcePickerSheet(
         onDismissRequest = onDismissRequest,
         title = title,
         endAction = {
-            MediumTonalButton(
+            SmallTonalButton(
                 onClick = {
                     onConfirm(selectedSources.mapNotNull { it.getBookSource() })
                 },
                 icon = Icons.Default.PlayArrow,
-                contentDescription = stringResource(android.R.string.ok)
+                text = stringResource(android.R.string.ok)
             )
         }
     ) {
@@ -1539,17 +1446,17 @@ private fun BatchChangePreviewSheet(
         onDismissRequest = onDismissRequest,
         title = "批量换源预览",
         startAction = {
-            MediumTonalButton(
+            SmallTonalButton(
                 onClick = onAddAllToShelf,
                 icon = Icons.Default.Add,
-                contentDescription = stringResource(R.string.add)
+                text = "新增全部"
             )
         },
         endAction = {
-            MediumTonalButton(
+            SmallTonalButton(
                 onClick = onMigrateAll,
                 icon = Icons.Default.PlayArrow,
-                contentDescription = stringResource(R.string.confirm)
+                text = "迁移全部"
             )
         }
     ) { items ->

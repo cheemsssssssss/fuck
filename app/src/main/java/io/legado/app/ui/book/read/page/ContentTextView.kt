@@ -12,8 +12,6 @@ import io.legado.app.help.book.isOnLineTxt
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.association.OpenUrlConfirmActivity
 import io.legado.app.ui.book.read.page.delegate.PageDelegate
-import io.legado.app.ui.book.read.ReaderLayoutController
-import io.legado.app.ui.book.read.ReaderViewport
 import io.legado.app.ui.book.read.page.entities.TextLine
 import io.legado.app.ui.book.read.page.entities.TextPage
 import io.legado.app.ui.book.read.page.entities.TextPos
@@ -53,12 +51,9 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
     private var callBack: CallBack? = null
     private val requireCallBack: CallBack
         get() = callBack ?: activity as CallBack
-    // 每次读取——ChapterProvider 的排版度量是不可变快照，重新排版会换成新的 RectF 实例，
-    // 捕获引用会永远停在旧尺寸上。
-    private val visibleRect get() = ChapterProvider.visibleRect
+    private val visibleRect = ChapterProvider.visibleRect
     val selectStart = TextPos(0, -1, -1)
     private val selectEnd = TextPos(0, -1, -1)
-    val selectEndPosition: TextPos get() = selectEnd
     var textPage: TextPage = TextPage()
         private set
     var isMainView = false
@@ -103,13 +98,7 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (!isMainView || MainNavigator.backNavigationInProgress) return
-        requireCallBack.readerLayoutController.updateViewport(
-            ReaderViewport(
-                widthPx = w,
-                heightPx = h,
-                density = resources.displayMetrics.density,
-            )
-        )
+        ChapterProvider.upViewSize(w, h)
         textPage.format()
     }
 
@@ -784,7 +773,6 @@ class ContentTextView(context: Context, attrs: AttributeSet?) : View(context, at
     }
 
     interface CallBack {
-        val readerLayoutController: ReaderLayoutController
         val headerHeight: Int
         val imgBgPaddingStart: Int
         val pageFactory: TextPageFactory

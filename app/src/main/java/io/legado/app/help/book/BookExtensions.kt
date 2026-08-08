@@ -11,14 +11,10 @@ import io.legado.app.constant.AppPattern
 import io.legado.app.constant.BookSourceType
 import io.legado.app.constant.BookType
 import io.legado.app.data.appDb
-import io.legado.app.data.dao.BookDao
-import io.legado.app.data.dao.BookGroupDao
 import io.legado.app.data.entities.BaseBook
 import io.legado.app.data.entities.Book
-import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.HighlightTagRule
-import io.legado.app.data.entities.TagGroupRule
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.RuleBigDataHelp
 import io.legado.app.help.config.AppConfig
@@ -412,23 +408,7 @@ fun parseHighlightedTags(
 
 fun applyTagGroupRules(
     books: List<Book>,
-    rules: List<TagGroupRule>,
-) {
-    appDb.runInTransaction {
-        applyTagGroupRules(
-            books = books,
-            rules = rules,
-            groupDao = appDb.bookGroupDao,
-            bookDao = appDb.bookDao,
-        )
-    }
-}
-
-fun applyTagGroupRules(
-    books: List<Book>,
-    rules: List<TagGroupRule>,
-    groupDao: BookGroupDao,
-    bookDao: BookDao,
+    rules: List<io.legado.app.data.entities.TagGroupRule>,
 ) {
     if (rules.isEmpty()) return
 
@@ -442,6 +422,9 @@ fun applyTagGroupRules(
     }
     if (compiledRules.isEmpty()) return
 
+    val groupDao = appDb.bookGroupDao
+    val bookDao = appDb.bookDao
+
     // Resolve groupName -> groupId (find or create BookGroup)
     val groupCache = mutableMapOf<String, Long>()
     for ((rule, _) in compiledRules) {
@@ -450,7 +433,7 @@ fun applyTagGroupRules(
             val groupId = existing?.groupId ?: run {
                 val newId = groupDao.getUnusedId()
                 groupDao.insert(
-                    BookGroup(
+                    io.legado.app.data.entities.BookGroup(
                         groupId = newId,
                         groupName = rule.groupName,
                     )
@@ -461,6 +444,9 @@ fun applyTagGroupRules(
         }
     }
 
+    // Mask of all group IDs managed by tag group rules
+    val allRuleGroupMask = groupCache.values.fold(0L) { acc, id -> acc or id }
+
     val updatedBooks = mutableListOf<Book>()
     for (book in books) {
         val kinds = book.getDisplayTagList()
@@ -470,8 +456,9 @@ fun applyTagGroupRules(
                 newGroupMask = newGroupMask or (groupCache[rule.groupName] ?: 0L)
             }
         }
-        // Tag rules only add matching groups; manually assigned groups are preserved.
-        val finalGroup = book.group or newGroupMask
+        // Clear old rule-managed bits, then set new ones
+        val clearedGroup = book.group and allRuleGroupMask.inv()
+        val finalGroup = clearedGroup or newGroupMask
         if (book.group != finalGroup) {
             book.group = finalGroup
             updatedBooks.add(book)
@@ -479,7 +466,9 @@ fun applyTagGroupRules(
     }
 
     if (updatedBooks.isNotEmpty()) {
-        bookDao.update(*updatedBooks.toTypedArray())
+        appDb.runInTransaction {
+            bookDao.update(*updatedBooks.toTypedArray())
+        }
     }
 }
 
@@ -516,6 +505,7 @@ fun applyTagGroupRulesForBook(book: Book) {
         }
     }
 
+    val allRuleGroupMask = groupCache.values.fold(0L) { acc, id -> acc or id }
     val kinds = book.getDisplayTagList()
     var newGroupMask = 0L
     for ((rule, regex) in compiledRules) {
@@ -523,7 +513,8 @@ fun applyTagGroupRulesForBook(book: Book) {
             newGroupMask = newGroupMask or (groupCache[rule.groupName] ?: 0L)
         }
     }
-    val finalGroup = book.group or newGroupMask
+    val clearedGroup = book.group and allRuleGroupMask.inv()
+    val finalGroup = clearedGroup or newGroupMask
     if (book.group != finalGroup) {
         book.group = finalGroup
     }
@@ -537,11 +528,7 @@ fun Book.sync(oldBook: Book) {
         durChapterIndex = curBook.durChapterIndex
         val replaceRules = ContentProcessor.get(this).getTitleReplaceRules()
         appDb.bookChapterDao.getChapter(bookUrl, durChapterIndex)?.let {
-            durChapterTitle = it.getDisplayTitle(
-                replaceRules,
-                getUseReplaceRule(AppConfig.replaceEnableDefault),
-                chineseConverterType = AppConfig.chineseConverterType,
-            )
+            durChapterTitle = it.getDisplayTitle(replaceRules, getUseReplaceRule())
         }
     }
     canUpdate = curBook.canUpdate
@@ -614,10 +601,8 @@ fun Book.isSameNameAuthor(other: Any?): Boolean {
     return false
 }
 
-fun Book.getExportFileName(
-    suffix: String,
-    template: String? = AppConfig.bookExportFileName,
-): String {
+fun Book.getExportFileName(suffix: String): String {
+    val template = AppConfig.bookExportFileName
     if (template.isNullOrBlank()) {
         return "$name 作者：${getRealAuthor()}.$suffix"
     }

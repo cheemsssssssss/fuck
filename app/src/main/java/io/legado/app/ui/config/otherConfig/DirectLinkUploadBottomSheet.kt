@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,12 +28,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
+import io.legado.app.help.DirectLinkUpload
 import io.legado.app.lib.dialogs.selector
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.ConfirmDismissButtonsRow
-import io.legado.app.ui.widget.components.button.series.MediumTonalButton
+import io.legado.app.ui.widget.components.button.series.MediumPlainButton
 import io.legado.app.ui.widget.components.checkBox.CheckboxItem
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenu
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
@@ -48,20 +50,24 @@ import io.legado.app.utils.toastOnUi
 @Composable
 fun DirectLinkUploadBottomSheet(
     show: Boolean,
-    state: OtherConfigUiState,
-    onIntent: (OtherConfigIntent) -> Unit,
-    onDismiss: () -> Unit,
+    viewModel: OtherConfigViewModel,
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    var showTestResult by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.initDirectLinkRule()
+    }
 
     AppModalBottomSheet(
         show = show,
         title = stringResource(R.string.direct_link_upload_config),
         startAction = {
-            MediumTonalButton(
+            MediumPlainButton(
                 onClick = {
-                    onIntent(OtherConfigIntent.TestDirectLinkRule)
+                    viewModel.testRule { result -> showTestResult = result }
                 },
                 icon = Icons.Default.Checklist,
                 contentDescription = stringResource(R.string.test)
@@ -69,7 +75,7 @@ fun DirectLinkUploadBottomSheet(
         },
         endAction = {
             Box {
-                MediumTonalButton(
+                MediumPlainButton(
                     onClick = { showMenu = true },
                 icon = Icons.Default.MoreVert,
                 contentDescription = stringResource(R.string.more_menu)
@@ -83,15 +89,8 @@ fun DirectLinkUploadBottomSheet(
                         leadingIcon = { Icon(Icons.Default.Download, null) },
                         onClick = {
                             showMenu = false
-                            context.selector(state.directRulePresets) { _, rule, _ ->
-                                onIntent(
-                                    OtherConfigIntent.DirectRuleChanged(
-                                        uploadUrl = rule.uploadUrl,
-                                        downloadUrlRule = rule.downloadUrlRule,
-                                        summary = rule.summary,
-                                        compress = rule.compress,
-                                    )
-                                )
+                            context.selector(DirectLinkUpload.defaultRules) { _, rule, _ ->
+                                viewModel.upView(rule)
                             }
                         }
                     )
@@ -100,11 +99,11 @@ fun DirectLinkUploadBottomSheet(
                         leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
                         onClick = {
                             showMenu = false
-                            val rule = DirectLinkRuleUi(
-                                uploadUrl = state.directUploadUrl,
-                                downloadUrlRule = state.directDownloadUrlRule,
-                                summary = state.directSummary,
-                                compress = state.directCompress,
+                            val rule = DirectLinkUpload.Rule(
+                                viewModel.uploadUrl,
+                                viewModel.downloadUrlRule,
+                                viewModel.summary,
+                                viewModel.compress
                             )
                             context.sendToClip(GSON.toJson(rule))
                         }
@@ -117,16 +116,9 @@ fun DirectLinkUploadBottomSheet(
                             runCatching {
                                 context.getClipText()?.let {
                                     val rule =
-                                        GSON.fromJsonObject<DirectLinkRuleUi>(it)
+                                        GSON.fromJsonObject<DirectLinkUpload.Rule>(it)
                                             .getOrThrow()
-                                    onIntent(
-                                        OtherConfigIntent.DirectRuleChanged(
-                                            uploadUrl = rule.uploadUrl,
-                                            downloadUrlRule = rule.downloadUrlRule,
-                                            summary = rule.summary,
-                                            compress = rule.compress,
-                                        )
-                                    )
+                                    viewModel.upView(rule)
                                 }
                             }.onFailure {
                                 context.toastOnUi(R.string.clipboard_empty_or_invalid)
@@ -146,8 +138,8 @@ fun DirectLinkUploadBottomSheet(
                 .verticalScroll(rememberScrollState())
         ) {
             AppTextField(
-                value = state.directUploadUrl,
-                onValueChange = { onIntent(OtherConfigIntent.DirectUploadUrlChanged(it)) },
+                value = viewModel.uploadUrl,
+                onValueChange = { viewModel.uploadUrl = it },
                 backgroundColor = LegadoTheme.colorScheme.onSheetContent,
                 label = stringResource(R.string.upload_url),
                 modifier = Modifier.fillMaxWidth(),
@@ -156,8 +148,8 @@ fun DirectLinkUploadBottomSheet(
             Spacer(Modifier.height(16.dp))
 
             AppTextField(
-                value = state.directDownloadUrlRule,
-                onValueChange = { onIntent(OtherConfigIntent.DirectDownloadUrlRuleChanged(it)) },
+                value = viewModel.downloadUrlRule,
+                onValueChange = { viewModel.downloadUrlRule = it },
                 backgroundColor = LegadoTheme.colorScheme.onSheetContent,
                 label = stringResource(R.string.download_url_rule),
                 modifier = Modifier.fillMaxWidth(),
@@ -166,8 +158,8 @@ fun DirectLinkUploadBottomSheet(
             Spacer(Modifier.height(16.dp))
 
             AppTextField(
-                value = state.directSummary,
-                onValueChange = { onIntent(OtherConfigIntent.DirectSummaryChanged(it)) },
+                value = viewModel.summary,
+                onValueChange = { viewModel.summary = it },
                 backgroundColor = LegadoTheme.colorScheme.onSheetContent,
                 label = stringResource(R.string.summary),
                 modifier = Modifier.fillMaxWidth(),
@@ -178,8 +170,8 @@ fun DirectLinkUploadBottomSheet(
             CheckboxItem(
                 title = stringResource(R.string.is_compress),
                 color = LegadoTheme.colorScheme.onSheetContent,
-                checked = state.directCompress,
-                onCheckedChange = { onIntent(OtherConfigIntent.DirectCompressChanged(it)) }
+                checked = viewModel.compress,
+                onCheckedChange = { viewModel.compress = it }
             )
 
             Spacer(Modifier.height(24.dp))
@@ -187,7 +179,13 @@ fun DirectLinkUploadBottomSheet(
             ConfirmDismissButtonsRow(
                 modifier = Modifier.fillMaxWidth(),
                 onDismiss = onDismiss,
-                onConfirm = { onIntent(OtherConfigIntent.ConfirmDirectLinkRule) },
+                onConfirm = {
+                    if (viewModel.saveDirectLinkRule()) {
+                        onDismiss()
+                    } else {
+                        context.toastOnUi(R.string.complete_required_information)
+                    }
+                },
                 dismissText = stringResource(R.string.cancel),
                 confirmText = stringResource(R.string.ok)
             )
@@ -195,8 +193,8 @@ fun DirectLinkUploadBottomSheet(
     }
 
     AppAlertDialog(
-        data = state.directTestResult,
-        onDismissRequest = { onIntent(OtherConfigIntent.DismissDirectTestResult) },
+        data = showTestResult,
+        onDismissRequest = { showTestResult = null },
         title = "Result",
         content = { result ->
             SelectionContainer {
@@ -205,11 +203,11 @@ fun DirectLinkUploadBottomSheet(
         },
         confirmText = stringResource(R.string.ok),
         onConfirm = {
-            onIntent(OtherConfigIntent.DismissDirectTestResult)
+            showTestResult = null
         },
         dismissText = stringResource(R.string.copy_text),
         onDismiss = {
-            state.directTestResult?.let { context.sendToClip(it) }
+            showTestResult?.let { context.sendToClip(it) }
         }
     )
 }

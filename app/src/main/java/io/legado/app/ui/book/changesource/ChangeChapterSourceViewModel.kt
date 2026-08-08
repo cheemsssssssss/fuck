@@ -6,8 +6,6 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.repository.SearchRepository
-import io.legado.app.domain.gateway.ChangeSourceSettingsGateway
-import io.legado.app.domain.model.settings.ChangeSourceSettings
 import io.legado.app.domain.usecase.ChangeSourceSearchEvent
 import io.legado.app.domain.usecase.ChangeSourceSearchUseCase
 import io.legado.app.domain.usecase.GetChapterContentUseCase
@@ -28,18 +26,9 @@ class ChangeChapterSourceViewModel(
     private val changeSourceSearchUseCase: ChangeSourceSearchUseCase,
     private val getChapterContentUseCase: GetChapterContentUseCase,
     private val searchRepository: SearchRepository,
-    private val changeSourceSettingsGateway: ChangeSourceSettingsGateway,
 ) : ViewModel() {
 
-    private val initialSettings = changeSourceSettingsGateway.currentSettings
-    private val _uiState = MutableStateFlow(
-        ChangeChapterSourceUiState(
-            checkAuthor = initialSettings.checkAuthor,
-            loadInfo = initialSettings.loadInfo,
-            loadToc = initialSettings.loadToc,
-            loadWordCount = initialSettings.loadWordCount,
-        )
-    )
+    private val _uiState = MutableStateFlow(ChangeChapterSourceUiState())
     val uiState = _uiState.asStateFlow()
 
     private val _effects = MutableSharedFlow<ChangeChapterSourceEffect>(extraBufferCapacity = 16)
@@ -56,7 +45,7 @@ class ChangeChapterSourceViewModel(
     private val bookMap = mutableMapOf<String, SearchBook>()
 
     // Scope state
-    private val searchScope = SearchScope(initialSettings.searchScope)
+    private val searchScope = SearchScope(ChangeSourceConfig.searchScope)
 
     init {
         // Load initial scope state
@@ -71,18 +60,6 @@ class ChangeChapterSourceViewModel(
             )
         }
         // Collect enabled groups and sources
-        viewModelScope.launch {
-            changeSourceSettingsGateway.settings.collect { settings ->
-                _uiState.update {
-                    it.copy(
-                        checkAuthor = settings.checkAuthor,
-                        loadInfo = settings.loadInfo,
-                        loadToc = settings.loadToc,
-                        loadWordCount = settings.loadWordCount,
-                    )
-                }
-            }
-        }
         viewModelScope.launch {
             searchRepository.enabledGroups.collect { groups ->
                 _uiState.update { it.copy(enabledGroups = groups.toImmutableList()) }
@@ -125,11 +102,10 @@ class ChangeChapterSourceViewModel(
         }
     }
 
-    private suspend fun getDbSearchBooks(): List<SearchBook> {
+    private fun getDbSearchBooks(): List<SearchBook> {
         val name = oldBook?.name ?: return emptyList()
         val author = oldBook?.author ?: return emptyList()
-        val settings = changeSourceSettingsGateway.currentSettings
-        val searchScope = SearchScope(settings.searchScope)
+        val searchScope = SearchScope(ChangeSourceConfig.searchScope)
         val group = when {
             searchScope.isAll() || searchScope.isSource() -> ""
             else -> {
@@ -137,8 +113,16 @@ class ChangeChapterSourceViewModel(
                 if (names.size == 1) names.first() else ""
             }
         }
-        val bookAuthor = if (settings.checkAuthor) author else ""
-        return searchRepository.findChangeSourceBooks(name, bookAuthor, screenKey, group)
+        val bookAuthor = if (ChangeSourceConfig.checkAuthor) author else ""
+        return if (screenKey.isEmpty()) {
+            io.legado.app.data.appDb.searchBookDao.changeSourceByGroup(
+                name, bookAuthor, group
+            )
+        } else {
+            io.legado.app.data.appDb.searchBookDao.changeSourceSearch(
+                name, bookAuthor, screenKey, group
+            )
+        }
     }
 
     fun onIntent(intent: ChangeChapterSourceIntent) {
@@ -181,23 +165,23 @@ class ChangeChapterSourceViewModel(
             }
             // Options
             is ChangeChapterSourceIntent.SetCheckAuthor -> {
-                updateSetting { it.copy(checkAuthor = intent.enabled) }
+                ChangeSourceConfig.checkAuthor = intent.enabled
                 _uiState.update { it.copy(checkAuthor = intent.enabled) }
                 refreshResults()
             }
 
             is ChangeChapterSourceIntent.SetLoadInfo -> {
-                updateSetting { it.copy(loadInfo = intent.enabled) }
+                ChangeSourceConfig.loadInfo = intent.enabled
                 _uiState.update { it.copy(loadInfo = intent.enabled) }
             }
 
             is ChangeChapterSourceIntent.SetLoadToc -> {
-                updateSetting { it.copy(loadToc = intent.enabled) }
+                ChangeSourceConfig.loadToc = intent.enabled
                 _uiState.update { it.copy(loadToc = intent.enabled) }
             }
 
             is ChangeChapterSourceIntent.SetLoadWordCount -> {
-                updateSetting { it.copy(loadWordCount = intent.enabled) }
+                ChangeSourceConfig.loadWordCount = intent.enabled
                 _uiState.update { it.copy(loadWordCount = intent.enabled) }
                 if (intent.enabled) {
                     startSearch()
@@ -269,17 +253,17 @@ class ChangeChapterSourceViewModel(
                 if (selectedUrls.isEmpty()) {
                     searchScope.update("")
                 } else {
-                    val selectedSources = _uiState.value.enabledSources.filter {
-                        selectedUrls.contains(it.bookSourceUrl)
-                    }
+                    val selectedSources =
+                        io.legado.app.data.appDb.bookSourceDao.allEnabledPart.filter {
+                            selectedUrls.contains(it.bookSourceUrl)
+                        }
                     searchScope.updateSources(selectedSources)
                 }
                 updateScopeState()
             }
 
             is ChangeChapterSourceIntent.ApplyScope -> {
-                val value = searchScope.toString()
-                updateSetting { it.copy(searchScope = value) }
+                ChangeSourceConfig.searchScope = searchScope.toString()
                 refreshResults()
             }
         }
@@ -288,10 +272,12 @@ class ChangeChapterSourceViewModel(
     private fun startSearch() {
         val book = oldBook ?: return
         stopSearch()
-        val removedResults = searchResults.toList()
+        if (searchResults.isNotEmpty()) {
+            io.legado.app.data.appDb.searchBookDao.delete(*searchResults.toTypedArray())
+        }
         searchResults.clear()
         bookMap.clear()
-        val scope = SearchScope(changeSourceSettingsGateway.currentSettings.searchScope)
+        val scope = SearchScope(ChangeSourceConfig.searchScope)
         _uiState.update {
             it.copy(
                 totalSourceCount = scope.getBookSourceParts().size,
@@ -301,13 +287,10 @@ class ChangeChapterSourceViewModel(
         filterResults()
 
         searchJob = viewModelScope.launch {
-            if (removedResults.isNotEmpty()) {
-                searchRepository.deleteSearchBooks(removedResults)
-            }
             changeSourceSearchUseCase.search(
                 name = book.name,
                 author = book.author,
-                scope = scope,
+                scope = SearchScope(ChangeSourceConfig.searchScope),
                 oldBook = book,
                 fromReadBookActivity = true,
             ).collect { event ->
@@ -328,7 +311,7 @@ class ChangeChapterSourceViewModel(
                     is ChangeSourceSearchEvent.Result -> {
                         searchResults.add(event.searchBook)
                         bookMap[event.searchBook.primaryStr()] = event.searchBook
-                        searchRepository.saveSearchBook(event.searchBook)
+                        io.legado.app.data.appDb.searchBookDao.insert(event.searchBook)
                         filterResults()
                     }
 
@@ -480,12 +463,6 @@ class ChangeChapterSourceViewModel(
                     sourceUrls = searchScope.sourceUrls
                 )
             )
-        }
-    }
-
-    private fun updateSetting(transform: (ChangeSourceSettings) -> ChangeSourceSettings) {
-        viewModelScope.launch {
-            changeSourceSettingsGateway.update(transform)
         }
     }
 

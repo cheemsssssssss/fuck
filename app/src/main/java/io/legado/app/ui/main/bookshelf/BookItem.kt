@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,97 +51,27 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.constant.BookType
-import io.legado.app.domain.model.settings.BookshelfSettings
-import io.legado.app.ui.config.themeConfig.TagColorPair
+import io.legado.app.ui.config.bookshelfConfig.BookshelfConfig
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.card.NormalCard
 import io.legado.app.ui.widget.components.card.TextCard
 import io.legado.app.ui.widget.components.icon.AppIcon
 import io.legado.app.ui.widget.components.image.cover.BookshelfCover
 import io.legado.app.ui.widget.components.image.cover.CoilBookCover
 import io.legado.app.ui.widget.components.text.AppText
-import io.legado.app.utils.HtmlFormatter
 import io.legado.app.utils.toTimeAgo
-import kotlinx.collections.immutable.ImmutableList
 
+/**
+ * 通用的书架条目布局组件
+ * 支持 列表/网格 模式及 标准/紧凑/仅封面 样式
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun BookshelfGridItem(
-    cover: @Composable (Modifier) -> Unit,
-    title: String,
-    gridStyle: Int,
-    modifier: Modifier = Modifier,
-    isSelected: Boolean = false,
-    titleSmallFont: Boolean = false,
-    titleCenter: Boolean = true,
-    titleMaxLines: Int = 2,
-    coverShadow: Boolean = false,
-    accessibilityLabel: String? = null,
-    coverWidth: Int = 84,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)?
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
-            .then(if (isSelected) Modifier.background(LegadoTheme.colorScheme.secondaryContainer) else Modifier)
-            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
-            .bookshelfItemSemantics(accessibilityLabel ?: title, isSelected)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .width(coverWidth.dp)
-        ) {
-            BookshelfItemCover(coverShadow = coverShadow, cover = cover) {
-                if (gridStyle == 1) {
-                    AppText(
-                        text = title,
-                        style = (if (titleSmallFont) LegadoTheme.typography.labelSmall else LegadoTheme.typography.labelMedium).copy(
-                            color = Color.White,
-                            shadow = Shadow(color = Color.Black.copy(alpha = 0.5f), blurRadius = 4f)
-                        ),
-                        textAlign = if (titleCenter) TextAlign.Center else TextAlign.Start,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.7f)
-                                    )
-                                )
-                            )
-                            .padding(all = 4.dp)
-                    )
-                }
-            }
-            if (gridStyle == 0) {
-                AppText(
-                    text = title,
-                    style = if (titleSmallFont) LegadoTheme.typography.labelSmall else LegadoTheme.typography.labelMedium,
-                    maxLines = titleMaxLines,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = if (titleCenter) TextAlign.Center else TextAlign.Start,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun BookshelfListItem(
-    settings: BookshelfSettings,
-    isCompact: Boolean,
+fun BookshelfItem(
+    isGrid: Boolean,
+    gridStyle: Int, // 0: Standard, 1: Compact, 2: Cover Only
+    isCompact: Boolean, // For List Mode
     cover: @Composable (Modifier) -> Unit,
     title: String,
     modifier: Modifier = Modifier,
@@ -150,128 +79,239 @@ fun BookshelfListItem(
     titleEnd: @Composable (() -> Unit)? = null,
     subTitle: String? = null,
     desc: String? = null,
-    descAnnotated: AnnotatedString? = null,
     descMaxLines: Int = 1,
     extra: @Composable (RowScope.() -> Unit)? = null,
     columnContent: @Composable (ColumnScope.() -> Unit)? = null,
     bottomContent: @Composable (() -> Unit)? = null,
+    titleSmallFont: Boolean = false,
+    titleCenter: Boolean = true,
     titleMaxLines: Int = 2,
     coverShadow: Boolean = false,
     titleColor: Color? = null,
+    descAnnotated: AnnotatedString? = null,
     accessibilityLabel: String? = null,
     coverWidth: Int = 84,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?
 ) {
-    val cardColor =
-        if (LegadoTheme.isDark) settings.bookshelfCardColorDark else settings.bookshelfCardColor
-    Column {
-        NormalCard(
+    val isDark = LegadoTheme.isDark
+    val bookshelfCardColor =
+        if (isDark) BookshelfConfig.bookshelfCardColorDark else BookshelfConfig.bookshelfCardColor
+    val containerColor = if (!isGrid && bookshelfCardColor != 0) {
+        Color(bookshelfCardColor)
+    } else {
+        LegadoTheme.colorScheme.cardContainer
+    }
+    val itemAccessibilityLabel = accessibilityLabel ?: title
+    val accessibilityModifier = Modifier.semantics(mergeDescendants = true) {
+        contentDescription = itemAccessibilityLabel
+        role = Role.Button
+        if (isSelected) {
+            selected = true
+        }
+    }
+
+    if (isGrid) {
+        Box(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp)
-                .bookshelfItemSemantics(accessibilityLabel ?: title, isSelected),
-            cornerRadius = 8.dp,
-            containerColor = if (isSelected) LegadoTheme.colorScheme.secondaryContainer else if (cardColor != 0) Color(
-                cardColor
-            ) else LegadoTheme.colorScheme.cardContainer,
-            onClick = onClick,
-            onLongClick = onLongClick
+                .clip(RoundedCornerShape(4.dp))
+                .then(
+                    if (isSelected) {
+                        Modifier.background(LegadoTheme.colorScheme.secondaryContainer)
+                    } else {
+                        Modifier
+                    }
+                )
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .then(accessibilityModifier)
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier
-                    .align(Alignment.CenterVertically)
-                    .width(coverWidth.dp)) {
-                    BookshelfItemCover(coverShadow = coverShadow, cover = cover)
-                }
-                Column(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .width(coverWidth.dp)
+            ) {
+
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 4.dp, bottom = 4.dp, end = 8.dp, start = 4.dp),
-                    verticalArrangement = Arrangement.Center
+                        .padding(4.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(5f / 7f)
+                        .then(
+                            if (coverShadow) Modifier.shadow(
+                                4.dp,
+                                RoundedCornerShape(4.dp)
+                            ) else Modifier
+                        )
+                        .clip(RoundedCornerShape(4.dp))
                 ) {
-                    Row(verticalAlignment = Alignment.Top) {
+                    cover(Modifier.fillMaxSize())
+                    if (gridStyle == 1) {
                         AppText(
                             text = title,
-                            style = if (titleColor != null) LegadoTheme.typography.titleMediumEmphasized.copy(
-                                color = titleColor
-                            ) else LegadoTheme.typography.titleMediumEmphasized,
-                            maxLines = titleMaxLines,
+                            style = (if (titleSmallFont) LegadoTheme.typography.labelSmall else LegadoTheme.typography.labelMedium).copy(
+                                color = Color.White,
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.5f),
+                                    blurRadius = 4f
+                                )
+                            ),
+                            textAlign = if (titleCenter) TextAlign.Center else TextAlign.Start,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.7f)
+                                        )
+                                    )
+                                )
+                                .padding(all = 4.dp)
+                        )
+                    }
+                }
+
+                if (gridStyle == 0) {
+                    AppText(
+                        text = title,
+                        style = if (titleSmallFont) LegadoTheme.typography.labelSmall else LegadoTheme.typography.labelMedium,
+                        maxLines = titleMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (titleCenter) TextAlign.Center else TextAlign.Start,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
+                    )
+                }
+            }
+        }
+    } else {
+        Column {
+            NormalCard(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .then(accessibilityModifier),
+                cornerRadius = 8.dp,
+                containerColor = if (isSelected) {
+                    LegadoTheme.colorScheme.secondaryContainer
+                } else {
+                    containerColor
+                },
+                onClick = onClick,
+                onLongClick = onLongClick
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Top)
+                            .width(coverWidth.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(5f / 7f)
+                                .then(
+                                    if (coverShadow) Modifier.shadow(
+                                        4.dp,
+                                        RoundedCornerShape(4.dp)
+                                    ) else Modifier
+                                )
+                                .clip(RoundedCornerShape(4.dp))
+                        ) {
+                            cover(Modifier.fillMaxSize())
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(top = 4.dp, bottom = 4.dp, end = 8.dp, start = 4.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                    Row(
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        AppText(
+                            text = title,
+                            style = if (titleColor != null) {
+                                LegadoTheme.typography.titleMediumEmphasized.copy(color = titleColor)
+                            } else {
+                                LegadoTheme.typography.titleMediumEmphasized
+                            },
+                            maxLines = BookshelfConfig.bookshelfTitleMaxLines,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        titleEnd?.let { Box(Modifier.padding(top = 4.dp, start = 4.dp)) { it() } }
+                        titleEnd?.let {
+                            Box(modifier = Modifier.padding(top = 4.dp, start = 4.dp)) {
+                                it.invoke()
+                            }
+                        }
                     }
-                    subTitle?.let {
-                        AppText(
-                            text = it,
-                            style = LegadoTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (!isCompact) {
-                        descAnnotated?.let {
+                        subTitle?.let {
                             AppText(
                                 text = it,
-                                style = LegadoTheme.typography.labelSmallEmphasized,
-                                maxLines = descMaxLines,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        } ?: desc?.let {
-                            AppText(
-                                text = it,
-                                style = LegadoTheme.typography.labelSmallEmphasized,
-                                maxLines = descMaxLines,
+                                style = LegadoTheme.typography.bodySmall,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        if (!isCompact) {
+                            if (descAnnotated != null) {
+                                AppText(
+                                    text = descAnnotated,
+                                    style = LegadoTheme.typography.labelSmallEmphasized,
+                                    maxLines = descMaxLines,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                desc?.let {
+                                    AppText(
+                                        text = it,
+                                        style = LegadoTheme.typography.labelSmallEmphasized,
+                                        maxLines = descMaxLines,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        extra?.let {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                content = it
+                            )
+                        }
+                        columnContent?.invoke(this)
                     }
-                    extra?.let { Row(verticalAlignment = Alignment.CenterVertically, content = it) }
-                    columnContent?.invoke(this)
                 }
+                bottomContent?.invoke()
             }
-            bottomContent?.invoke()
-        }
-        if (settings.bookshelfShowDivider) {
-            HorizontalDivider(
-                Modifier.padding(horizontal = 16.dp),
-                thickness = 0.5.dp,
-                color = LegadoTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
+            if (BookshelfConfig.bookshelfShowDivider)
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    thickness = 0.5.dp,
+                    color = LegadoTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
         }
     }
 }
-
-@Composable
-private fun BookshelfItemCover(
-    coverShadow: Boolean,
-    cover: @Composable (Modifier) -> Unit,
-    overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
-) {
-    Box(
-        modifier = Modifier
-            .padding(4.dp)
-            .fillMaxWidth()
-            .aspectRatio(5f / 7f)
-            .then(if (coverShadow) Modifier.shadow(4.dp, RoundedCornerShape(4.dp)) else Modifier)
-            .clip(RoundedCornerShape(4.dp))
-    ) {
-        cover(Modifier.fillMaxSize())
-        overlay()
-    }
-}
-
-private fun Modifier.bookshelfItemSemantics(label: String, isSelected: Boolean): Modifier =
-    semantics(mergeDescendants = true) {
-        contentDescription = label
-        role = Role.Button
-        if (isSelected) selected = true
-    }
 
 @Composable
 fun BookGroupCover(
-    settings: BookshelfSettings,
     books: List<BookUiItem>,
     coverPath: String? = null,
     leftBottomText: String? = null,
@@ -292,7 +332,7 @@ fun BookGroupCover(
         } else {
             Box(
                 modifier = Modifier.run {
-                    if (settings.bookshelfCoverShadow) {
+                    if (BookshelfConfig.bookshelfCoverShadow) {
                         background(LegadoTheme.colorScheme.surface)
                     } else {
                         this
@@ -388,7 +428,6 @@ fun BookGroupCover(
 
 @Composable
 fun BookGroupItemGrid(
-    settings: BookshelfSettings,
     group: BookGroupUi,
     previewBooks: List<BookUiItem>,
     countText: String? = null,
@@ -401,11 +440,12 @@ fun BookGroupItemGrid(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?
 ) {
-    BookshelfGridItem(
+    BookshelfItem(
+        isGrid = true,
         gridStyle = gridStyle,
+        isCompact = false,
         cover = {
             BookGroupCover(
-                settings = settings,
                 books = previewBooks,
                 coverPath = group.cover,
                 leftBottomText = countText,
@@ -419,7 +459,7 @@ fun BookGroupItemGrid(
         titleCenter = titleCenter,
         titleMaxLines = titleMaxLines,
         coverShadow = coverShadow,
-        coverWidth = settings.bookshelfGridCoverWidth,
+        coverWidth = BookshelfConfig.bookshelfGridCoverWidth,
         onClick = onClick,
         onLongClick = onLongClick
     )
@@ -427,21 +467,21 @@ fun BookGroupItemGrid(
 
 @Composable
 fun BookGroupItemList(
-    settings: BookshelfSettings,
     group: BookGroupUi,
     previewBooks: List<BookUiItem>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     countText: String? = null,
     isCompact: Boolean = false,
+    titleSmallFont: Boolean = false,
+    titleCenter: Boolean = true,
     titleMaxLines: Int = 2,
     coverShadow: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onBookClick: ((BookShelfItem) -> Unit)? = null
 ) {
-    if (settings.bookshelfGroupListStyle == 2) {
+    if (BookshelfConfig.bookshelfGroupListStyle == 2) {
         BookGroupItemHorizontalCovers(
-            settings = settings,
             group = group,
             previewBooks = previewBooks,
             onClick = onClick,
@@ -463,17 +503,11 @@ fun BookGroupItemList(
     } else {
         null
     }
-    BookshelfListItem(
-        settings = settings,
-        isCompact = settings.bookshelfGroupListStyle == 1 || isCompact,
-        cover = {
-            BookGroupCover(
-                settings = settings,
-                books = previewBooks,
-                coverPath = group.cover,
-                modifier = it,
-            )
-        },
+    BookshelfItem(
+        isGrid = false,
+        gridStyle = 0,
+        isCompact = BookshelfConfig.bookshelfGroupListStyle == 1 || isCompact,
+        cover = { BookGroupCover(books = previewBooks, coverPath = group.cover, modifier = it) },
         title = group.groupName,
         subTitle = countText,
         descAnnotated = descAnnotated,
@@ -482,9 +516,11 @@ fun BookGroupItemList(
             countText,
             firstBookName?.let { "${stringResource(R.string.recently_read)}$it" },
         ),
+        titleSmallFont = titleSmallFont,
+        titleCenter = titleCenter,
         titleMaxLines = titleMaxLines,
         coverShadow = coverShadow,
-        coverWidth = settings.bookshelfListCoverWidth,
+        coverWidth = BookshelfConfig.bookshelfListCoverWidth,
         modifier = modifier,
         onClick = onClick,
         onLongClick = onLongClick
@@ -493,7 +529,6 @@ fun BookGroupItemList(
 
 @Composable
 fun BookGroupItemHorizontalCovers(
-    settings: BookshelfSettings,
     group: BookGroupUi,
     previewBooks: List<BookUiItem>,
     onClick: () -> Unit,
@@ -505,7 +540,7 @@ fun BookGroupItemHorizontalCovers(
     Column {
         val isDark = LegadoTheme.isDark
         val bookshelfCardColor =
-            if (isDark) settings.bookshelfCardColorDark else settings.bookshelfCardColor
+            if (isDark) BookshelfConfig.bookshelfCardColorDark else BookshelfConfig.bookshelfCardColor
         NormalCard(
             modifier = modifier
                 .fillMaxWidth()
@@ -562,7 +597,7 @@ fun BookGroupItemHorizontalCovers(
                         .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val coverCount = settings.bookshelfGroupCoverCount
+                    val coverCount = BookshelfConfig.bookshelfGroupCoverCount
                     previewBooks.take(coverCount).forEach { bookUi ->
                         val book = bookUi.book
                         Box(
@@ -596,7 +631,7 @@ fun BookGroupItemHorizontalCovers(
                 }
             }
         }
-        if (settings.bookshelfShowDivider)
+        if (BookshelfConfig.bookshelfShowDivider)
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 thickness = 0.5.dp,
@@ -608,8 +643,6 @@ fun BookGroupItemHorizontalCovers(
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun BookItem(
-    settings: BookshelfSettings,
-    customTagColors: ImmutableList<TagColorPair>,
     bookUi: BookUiItem,
     layoutMode: Int,
     modifier: Modifier = Modifier,
@@ -630,21 +663,10 @@ fun BookItem(
     onLongClick: (() -> Unit)?
 ) {
     val book = bookUi.book
-    val intro = remember(book.intro, settings.bookshelfIntroMaxLines) {
-        val formatted = if (settings.bookshelfIntroMaxLines == 0) {
-            HtmlFormatter.formatIntroText(book.intro)
-        } else {
-            HtmlFormatter.formatSummaryText(book.intro)
-        }
-        formatted.takeIf { it.isNotBlank() }
-    }
-    val showListDetails = layoutMode == 0 && !isCompact && settings.showBookIntro
-    val showIntro = showListDetails && settings.bookshelfShowIntro && intro != null
-    val showIntroBelowContent = showIntro && settings.bookshelfListIntroBelowContent
     val unreadCount = book.getUnreadChapterNum()
-    val unreadText = if (settings.showUnread && unreadCount > 0) unreadCount.toString() else null
-    val showUpdateBadge = settings.showUnread && settings.showUnreadNew && book.isNew
-    val bookTypeLabel = if (settings.showTip) {
+    val unreadText = if (BookshelfConfig.showUnread && unreadCount > 0) unreadCount.toString() else null
+    val showUpdateBadge = BookshelfConfig.showUnread && BookshelfConfig.showUnreadNew && book.isNew
+    val bookTypeLabel = if (BookshelfConfig.showTip) {
         when {
             book.isAudio -> stringResource(R.string.audio)
             book.isImage -> stringResource(R.string.manga)
@@ -665,64 +687,13 @@ fun BookItem(
         null
     }
 
-    val cover: @Composable (Modifier) -> Unit = { coverModifier ->
-        BookshelfCover(
-            name = book.name,
-            author = book.author,
-            path = book.getDisplayCover(),
-            isUpdating = isUpdating,
-            modifier = coverModifier,
-            coverModifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(5f / 7f),
-            sourceOrigin = book.origin,
-            badgeText = if (layoutMode != 0) unreadText else null,
-            showBadgeDot = showUpdateBadge,
-            leftBottomText = matchedSourceLabel ?: bookTypeLabel,
-            showLoadingPlaceholder = true,
-            sharedTransitionScope = sharedTransitionScope,
-            animatedVisibilityScope = animatedVisibilityScope,
-            sharedCoverKey = sharedCoverKey,
-        )
-    }
-    val accessibilityLabel = bookAccessibilityLabel(
-        name = book.name,
-        author = book.author,
-        unreadText?.let { "$it ${stringResource(R.string.is_unread)}" },
-        if (isUpdating) stringResource(R.string.loading) else null,
-        book.durChapterTitle,
-        book.latestChapterTitle,
-        matchedSourceLabel,
-        bookTypeLabel,
-    )
-
-    if (layoutMode != 0) {
-        BookshelfGridItem(
-            cover = cover,
-            title = book.name,
-            gridStyle = gridStyle,
-            modifier = modifier,
-            isSelected = isSelected,
-            titleSmallFont = titleSmallFont,
-            titleCenter = titleCenter,
-            titleMaxLines = titleMaxLines,
-            coverShadow = coverShadow,
-            accessibilityLabel = accessibilityLabel,
-            coverWidth = settings.bookshelfGridCoverWidth,
-            onClick = onClick,
-            onLongClick = onLongClick,
-        )
-        return
-    }
-
-    BookshelfListItem(
-        settings = settings,
+    BookshelfItem(
+        isGrid = layoutMode != 0,
+        gridStyle = gridStyle,
         isCompact = isCompact,
-        cover = cover,
-        title = book.name,
-        modifier = modifier,
         isSelected = isSelected,
-        titleEnd = if (unreadText != null) {
+        modifier = modifier,
+        titleEnd = if (layoutMode == 0 && unreadText != null) {
             {
                 TextCard(
                     text = unreadText,
@@ -734,16 +705,39 @@ fun BookItem(
                 )
             }
         } else null,
-        subTitle = if (isCompact) {
+        cover = { modifier ->
+            BookshelfCover(
+                name = book.name,
+                author = book.author,
+                path = book.getDisplayCover(),
+                isUpdating = isUpdating,
+                modifier = modifier,
+                coverModifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(5f / 7f),
+                sourceOrigin = book.origin,
+                badgeText = if (layoutMode != 0) unreadText else null,
+                showBadgeDot = showUpdateBadge,
+                leftBottomText = matchedSourceLabel ?: bookTypeLabel,
+                showLoadingPlaceholder = true,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
+                sharedCoverKey = sharedCoverKey,
+            )
+        },
+        title = book.name,
+        subTitle = if (layoutMode == 0 && isCompact) {
             stringResource(R.string.author_read, book.author, unreadCount)
         } else {
             book.author
         },
         desc = book.durChapterTitle ?: "",
-        columnContent = if (showListDetails) {
+        columnContent = if (layoutMode == 0 && !isCompact && BookshelfConfig.showBookIntro) {
             {
                 val kindList = bookUi.displayTags
-                if (settings.bookshelfShowTag && kindList.isNotEmpty()) {
+                val intro = book.intro?.takeIf { it.isNotBlank() }
+                val customTagColors = if (ThemeConfig.enableCustomTagColors) ThemeConfig.getCustomTagColors() else emptyList()
+                if (BookshelfConfig.bookshelfShowTag && kindList.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -760,46 +754,35 @@ fun BookItem(
                             }
                             TextCard(
                                 text = label,
-                                backgroundColor = if (colorPair != null && colorPair.bgColor != 0) Color(
-                                    colorPair.bgColor
-                                ) else LegadoTheme.colorScheme.secondaryContainer,
-                                contentColor = if (colorPair != null && colorPair.textColor != 0) Color(
-                                    colorPair.textColor
-                                ) else LegadoTheme.colorScheme.primary,
+                                backgroundColor = if (colorPair != null && colorPair.bgColor != 0) Color(colorPair.bgColor) else LegadoTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = if (colorPair != null && colorPair.textColor != 0) Color(colorPair.textColor) else LegadoTheme.colorScheme.primary.copy(alpha = 0.8f),
                                 cornerRadius = 4.dp,
-                                horizontalPadding = 6.dp,
+                                horizontalPadding = 4.dp,
                                 verticalPadding = 2.dp,
                                 textStyle = LegadoTheme.typography.labelSmallEmphasized
                             )
                         }
                     }
                 }
-                if (showIntro && !showIntroBelowContent) {
-                    BookItemIntro(
-                        intro = intro,
-                        maxLines = settings.bookshelfIntroMaxLines,
+                if (BookshelfConfig.bookshelfShowIntro && intro != null) {
+                    val maxLines = if (BookshelfConfig.bookshelfIntroMaxLines == 0) Int.MAX_VALUE else BookshelfConfig.bookshelfIntroMaxLines
+                    AppText(
+                        text = intro,
+                        style = LegadoTheme.typography.bodySmall,
+                        color = LegadoTheme.colorScheme.onSurfaceVariant,
+                        maxLines = maxLines,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
                     )
                 }
             }
         } else null,
-        bottomContent = if (showIntroBelowContent) {
+        bottomContent = null,
+        extra = if (layoutMode == 0 && !isCompact && BookshelfConfig.showBookIntro && BookshelfConfig.bookshelfShowLatestChapter) {
             {
-                GlassCard(
-                    modifier = Modifier.padding(all = 4.dp),
-                    cornerRadius = 4.dp,
-                    containerColor = LegadoTheme.colorScheme.cardContainer
-                ) {
-                    BookItemIntro(
-                        intro = intro,
-                        maxLines = settings.bookshelfIntroMaxLines,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
-                }
-            }
-        } else null,
-        extra = if (showListDetails && settings.bookshelfShowLatestChapter) {
-            {
-                if (settings.showLastUpdateTime && !book.isLocal) {
+                if (BookshelfConfig.showLastUpdateTime && !book.isLocal) {
                     AppText(
                         text = book.latestChapterTime.toTimeAgo(),
                         style = LegadoTheme.typography.labelSmallEmphasized,
@@ -817,30 +800,23 @@ fun BookItem(
                 )
             }
         } else null,
+        titleSmallFont = titleSmallFont,
+        titleCenter = titleCenter,
         titleMaxLines = titleMaxLines,
         coverShadow = coverShadow,
-        accessibilityLabel = accessibilityLabel,
-        coverWidth = settings.bookshelfListCoverWidth,
+        accessibilityLabel = bookAccessibilityLabel(
+            name = book.name,
+            author = book.author,
+            unreadText?.let { "$it ${stringResource(R.string.is_unread)}" },
+            if (isUpdating) stringResource(R.string.loading) else null,
+            book.durChapterTitle,
+            book.latestChapterTitle,
+            matchedSourceLabel,
+            bookTypeLabel,
+        ),
+        coverWidth = if (layoutMode == 0) BookshelfConfig.bookshelfListCoverWidth else BookshelfConfig.bookshelfGridCoverWidth,
         onClick = onClick,
-        onLongClick = onLongClick,
-    )
-}
-
-@Composable
-private fun BookItemIntro(
-    intro: String,
-    maxLines: Int,
-    modifier: Modifier = Modifier,
-) {
-    AppText(
-        text = intro,
-        style = LegadoTheme.typography.bodySmall,
-        color = LegadoTheme.colorScheme.onSurfaceVariant,
-        maxLines = if (maxLines == 0) Int.MAX_VALUE else maxLines,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        onLongClick = onLongClick
     )
 }
 

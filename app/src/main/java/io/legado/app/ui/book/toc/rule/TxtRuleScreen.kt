@@ -73,7 +73,6 @@ fun TxtRuleRouteScreen(
         state = uiState,
         importState = importState,
         events = viewModel.events,
-        effects = viewModel.effects,
         onIntent = viewModel::onIntent,
         onPasteRule = viewModel::pasteRule,
         initialRule = initialRule,
@@ -88,7 +87,6 @@ fun TxtRuleScreen(
     state: TxtTocRuleUiState,
     importState: BaseImportUiState<TxtTocRule>,
     events: Flow<BaseRuleEvent>,
-    effects: Flow<TxtTocRuleEffect>,
     onIntent: (TxtTocRuleIntent) -> Unit,
     onPasteRule: () -> TxtTocRule?,
     initialRule: String? = null,
@@ -142,14 +140,6 @@ fun TxtRuleScreen(
                         )
                     }
                 }
-            }
-        }
-    }
-
-    LaunchedEffect(effects) {
-        effects.collect { effect ->
-            when (effect) {
-                is TxtTocRuleEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
             }
         }
     }
@@ -224,7 +214,7 @@ fun TxtRuleScreen(
         onConfirm = { onIntent(TxtTocRuleIntent.SaveImportedRules) },
         itemTitle = { rule -> rule.name },
         itemSubtitle = { rule ->
-            rule.chapterRule.takeIf { it.isNotBlank() }
+            rule.rule.takeIf { it.isNotBlank() }
         }
     )
 
@@ -252,9 +242,8 @@ fun TxtRuleScreen(
         show = showEditSheet,
         rule = editingRule,
         title = stringResource(R.string.txt_toc_rule),
-        label1 = stringResource(R.string.chapter_rule),
+        label1 = stringResource(R.string.regex),
         label2 = stringResource(R.string.example),
-        label3 = stringResource(R.string.volume_rule),
         onDismissRequest = {
             showEditSheet = false
             editingRule = null
@@ -266,12 +255,12 @@ fun TxtRuleScreen(
                     return@RuleEditSheet
                 }
 
-                updatedRule.chapterRule.isBlank() -> {
+                updatedRule.rule.isBlank() -> {
                     context.toastOnUi(R.string.cannot_empty)
                     return@RuleEditSheet
                 }
 
-                runCatching { Regex(updatedRule.chapterRule) }.isFailure -> {
+                runCatching { Regex(updatedRule.rule) }.isFailure -> {
                     context.toastOnUi(R.string.invalid_format)
                     return@RuleEditSheet
                 }
@@ -285,21 +274,18 @@ fun TxtRuleScreen(
         toFields = { r ->
             RuleEditFields(
                 name = r?.name ?: "",
-                rule1 = r?.chapterRule ?: "",
-                rule2 = r?.example ?: "",
-                rule3 = r?.volumeRule ?: ""
+                rule1 = r?.rule ?: "",
+                rule2 = r?.example ?: ""
             )
         },
         fromFields = { fields, old ->
             old?.copy(
                 name = fields.name,
-                chapterRule = fields.rule1,
-                volumeRule = fields.rule3,
+                rule = fields.rule1,
                 example = fields.rule2
             ) ?: TxtTocRule(
                 name = fields.name,
-                chapterRule = fields.rule1,
-                volumeRule = fields.rule3,
+                rule = fields.rule1,
                 example = fields.rule2
             )
         },
@@ -397,7 +383,7 @@ fun TxtRuleScreen(
                 items(rules, key = { it.id }) { item ->
 
                     val isItemHighLighted = if (isPickMode) {
-                        item.rule.chapterRule == initialRule
+                        item.rule.rule == initialRule
                     } else {
                         selectedIds.contains(item.id)
                     }
@@ -428,7 +414,7 @@ fun TxtRuleScreen(
                         inSelectionMode = inSelectionMode,
                         onToggleSelection = {
                             if (isPickMode) {
-                                onPickRule.invoke(item.rule.chapterRule)
+                                onPickRule.invoke(item.rule.rule)
                                 onBackClick()
                             } else {
                                 onIntent(TxtTocRuleIntent.ToggleSelection(item.id))

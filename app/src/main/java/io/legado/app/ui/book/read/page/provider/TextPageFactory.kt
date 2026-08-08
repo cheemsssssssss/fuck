@@ -1,22 +1,13 @@
 package io.legado.app.ui.book.read.page.provider
 
 import io.legado.app.R
-import io.legado.app.ui.book.read.page.ReaderPageSource
+import io.legado.app.model.ReadBook
 import io.legado.app.ui.book.read.page.api.DataSource
 import io.legado.app.ui.book.read.page.api.PageFactory
 import io.legado.app.ui.book.read.page.entities.TextPage
 import splitties.init.appCtx
 
-/**
- * 分页取页器。
- *
- * Track D·D2：页位置命令与加载消息经 [pageSource] 出入，本类不认识 `ReadBook`——
- * 渲染层不直接向业务单例下达命令。护栏见 `ReadViewBoundaryTest`。
- */
-class TextPageFactory(
-    dataSource: DataSource,
-    private val pageSource: ReaderPageSource,
-) : PageFactory<TextPage>(dataSource) {
+class TextPageFactory(dataSource: DataSource) : PageFactory<TextPage>(dataSource) {
 
     private val keepSwipeTip = appCtx.getString(R.string.keep_swipe_tip)
 
@@ -33,17 +24,17 @@ class TextPageFactory(
     }
 
     override fun moveToFirst() {
-        pageSource.setPageIndex(0)
+        ReadBook.setPageIndex(0)
     }
 
     override fun moveToLast() = with(dataSource) {
         currentChapter?.let {
             if (it.pageSize == 0) {
-                pageSource.setPageIndex(0)
+                ReadBook.setPageIndex(0)
             } else {
-                pageSource.setPageIndex(it.pageSize.minus(1))
+                ReadBook.setPageIndex(it.pageSize.minus(1))
             }
-        } ?: pageSource.setPageIndex(0)
+        } ?: ReadBook.setPageIndex(0)
     }
 
     override fun moveToNext(upContent: Boolean): Boolean = with(dataSource) {
@@ -53,12 +44,12 @@ class TextPageFactory(
                 if ((currentChapter == null || isScroll) && nextChapter == null) {
                     return@with false
                 }
-                pageSource.moveToNextChapter(upContent)
+                ReadBook.moveToNextChapter(upContent, false)
             } else {
                 if (pageIndex < 0 || currentChapter?.isLastIndexCurrent(pageIndex) == true) {
                     return@with false
                 }
-                pageSource.setPageIndex(pageIndex.plus(1))
+                ReadBook.setPageIndex(pageIndex.plus(1))
             }
             if (upContent) upContent(resetPageOffset = false)
             true
@@ -75,12 +66,12 @@ class TextPageFactory(
                 if (prevChapter != null && prevChapter?.isCompleted == false) {
                     return@with false
                 }
-                pageSource.moveToPrevChapter(upContent)
+                ReadBook.moveToPrevChapter(upContent, upContentInPlace = false)
             } else {
                 if (currentChapter == null) {
                     return@with false
                 }
-                pageSource.setPageIndex(pageIndex.minus(1))
+                ReadBook.setPageIndex(pageIndex.minus(1))
             }
             if (upContent) upContent(resetPageOffset = false)
             true
@@ -90,7 +81,7 @@ class TextPageFactory(
 
     override val curPage: TextPage
         get() = with(dataSource) {
-            pageSource.msg?.let {
+            ReadBook.msg?.let {
                 return@with TextPage(text = it).format()
             }
             currentChapter?.let {
@@ -102,7 +93,7 @@ class TextPageFactory(
 
     override val nextPage: TextPage
         get() = with(dataSource) {
-            pageSource.msg?.let {
+            ReadBook.msg?.let {
                 return@with TextPage(text = it).format()
             }
             currentChapter?.let {
@@ -124,7 +115,7 @@ class TextPageFactory(
 
     override val prevPage: TextPage
         get() = with(dataSource) {
-            pageSource.msg?.let {
+            ReadBook.msg?.let {
                 return@with TextPage(text = it).format()
             }
             currentChapter?.let {

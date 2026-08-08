@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import io.legado.app.R
 import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.ProvideAppDensity
 
 @Composable
 fun DownloadSheet(
@@ -33,49 +32,43 @@ fun DownloadSheet(
     AlertDialog(
         onDismissRequest = onDismissRequest,
         containerColor = LegadoTheme.colorScheme.surfaceContainer,
-        title = { ProvideAppDensity { Text(stringResource(R.string.offline_cache)) } },
+        title = { Text(stringResource(R.string.offline_cache)) },
         text = {
-            ProvideAppDensity {
-                androidx.compose.foundation.layout.Column {
-                    OutlinedTextField(
-                        value = startChapter,
-                        onValueChange = { startChapter = it },
-                        label = { Text(stringResource(R.string.start_chapter)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = endChapter,
-                        onValueChange = { endChapter = it },
-                        label = { Text(stringResource(R.string.end_chapter)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                }
+            androidx.compose.foundation.layout.Column {
+                OutlinedTextField(
+                    value = startChapter,
+                    onValueChange = { startChapter = it },
+                    label = { Text(stringResource(R.string.start_chapter)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = endChapter,
+                    onValueChange = { endChapter = it },
+                    label = { Text(stringResource(R.string.end_chapter)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
             }
         },
         confirmButton = {
-            ProvideAppDensity {
-                TextButton(
-                    onClick = {
-                        val start = startChapter.toIntOrNull() ?: return@TextButton
-                        val end = endChapter.toIntOrNull() ?: return@TextButton
-                        if (start <= end) {
-                            onDownload(start, end)
-                            onDismissRequest()
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.ok))
-                }
+            TextButton(
+                onClick = {
+                    val start = startChapter.toIntOrNull() ?: return@TextButton
+                    val end = endChapter.toIntOrNull() ?: return@TextButton
+                    if (start <= end) {
+                        onDownload(start, end)
+                        onDismissRequest()
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.ok))
             }
         },
         dismissButton = {
-            ProvideAppDensity {
-                TextButton(onClick = onDismissRequest) {
-                    Text(stringResource(R.string.cancel))
-                }
+            TextButton(onClick = onDismissRequest) {
+                Text(stringResource(R.string.cancel))
             }
         },
     )

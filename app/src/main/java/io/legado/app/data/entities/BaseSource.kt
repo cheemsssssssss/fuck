@@ -11,6 +11,7 @@ import io.legado.app.data.entities.rule.RowUi
 import io.legado.app.help.CacheManager
 import io.legado.app.help.ConcurrentRateLimiter.Companion.updateConcurrentRate
 import io.legado.app.help.JsExtensions
+import io.legado.app.help.config.AppConfig
 import io.legado.app.help.crypto.SymmetricCryptoAndroid
 import io.legado.app.help.http.CookieStore
 import io.legado.app.help.source.clearExploreKindsCache
@@ -100,7 +101,7 @@ interface BaseSource : JsExtensions {
     /**
      * 解析header规则
      */
-    fun getHeaderMap(userAgent: String, hasLoginHeader: Boolean = false) = HashMap<String, String>().apply {
+    fun getHeaderMap(hasLoginHeader: Boolean = false) = HashMap<String, String>().apply {
         header?.let {
             try {
                 val json = when {
@@ -122,7 +123,7 @@ interface BaseSource : JsExtensions {
             }
         }
         if (!has(AppConst.UA_NAME, true)) {
-            put(AppConst.UA_NAME, userAgent)
+            put(AppConst.UA_NAME, AppConfig.userAgent)
         }
         if (hasLoginHeader) {
             getLoginHeaderMap()?.let {

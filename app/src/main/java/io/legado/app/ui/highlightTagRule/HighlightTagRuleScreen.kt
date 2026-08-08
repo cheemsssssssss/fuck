@@ -53,18 +53,17 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HighlightTagRuleRouteScreen(
+fun HighlightTagRuleScreen(
     viewModel: HighlightTagRuleViewModel = koinViewModel(),
     onBackClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
 
-    HighlightTagRuleScreen(
+    HighlightTagRuleContent(
         state = uiState,
         importState = importState,
         events = viewModel.events,
-        effects = viewModel.effects,
         onIntent = viewModel::onIntent,
         onPasteRule = viewModel::pasteRule,
         onBackClick = onBackClick,
@@ -73,11 +72,10 @@ fun HighlightTagRuleRouteScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HighlightTagRuleScreen(
+private fun HighlightTagRuleContent(
     state: HighlightTagRuleUiState,
     importState: BaseImportUiState<HighlightTagRule>,
     events: Flow<BaseRuleEvent>,
-    effects: Flow<HighlightTagRuleEffect>,
     onIntent: (HighlightTagRuleIntent) -> Unit,
     onPasteRule: () -> HighlightTagRule?,
     onBackClick: () -> Unit,
@@ -129,15 +127,6 @@ fun HighlightTagRuleScreen(
                         )
                     }
                 }
-            }
-        }
-    }
-
-    LaunchedEffect(effects) {
-        effects.collect { effect ->
-            when (effect) {
-                is HighlightTagRuleEffect.ShowMessage ->
-                    snackbarHostState.showSnackbar(effect.message)
             }
         }
     }

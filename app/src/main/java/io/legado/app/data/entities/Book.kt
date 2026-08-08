@@ -19,6 +19,7 @@ import io.legado.app.help.book.getFolderNameNoCache
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.simulatedTotalChapterNum
+import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.model.ReadBook
 import io.legado.app.utils.GSON
@@ -121,16 +122,12 @@ data class Book(
     var readConfig: ReadConfig? = null,
     //同步时间
     @ColumnInfo(defaultValue = "0")
-    var syncTime: Long = 0L,
-    // 简介内容(书源列表/发现规则获取), 与详情规则拿到的 intro 是书源作者写的两条规则,
-    // 聚合类书源常把服务状态排版进详情简介, 书架等列表场景优先用这一份
-    var listIntro: String? = null
+    var syncTime: Long = 0L
 ) : Parcelable, BaseBook {
 
     init {
         kind = kind?.take(1000)
         intro = intro?.take(5000)
-        listIntro = listIntro?.take(5000)
         customTag = customTag?.take(1000)
         customIntro = customIntro?.take(5000)
         remark = remark?.take(1000)
@@ -204,7 +201,7 @@ data class Book(
         config.useReplaceRule = useReplaceRule
     }
 
-    fun getUseReplaceRule(defaultReplaceEnabled: Boolean): Boolean {
+    fun getUseReplaceRule(): Boolean {
         val useReplaceRule = config.useReplaceRule
         if (useReplaceRule != null) {
             return useReplaceRule
@@ -213,7 +210,7 @@ data class Book(
         if (isImage || isEpub) {
             return false
         }
-        return defaultReplaceEnabled
+        return AppConfig.replaceEnableDefault
     }
 
     fun setReSegment(reSegment: Boolean) {
@@ -358,18 +355,12 @@ data class Book(
     /**
      * 迁移旧的书籍的一些信息到新的书籍中
      */
-    fun migrateTo(
-        newBook: Book,
-        toc: List<BookChapter>,
-        defaultReplaceEnabled: Boolean,
-        chineseConverterType: Int,
-    ): Book {
+    fun migrateTo(newBook: Book, toc: List<BookChapter>): Book {
         newBook.durChapterIndex = BookHelp
             .getDurChapter(durChapterIndex, durChapterTitle, toc, totalChapterNum)
         newBook.durChapterTitle = toc[newBook.durChapterIndex].getDisplayTitle(
             ContentProcessor.get(newBook.name, newBook.origin).getTitleReplaceRules(),
-            getUseReplaceRule(defaultReplaceEnabled),
-            chineseConverterType = chineseConverterType,
+            getUseReplaceRule()
         )
         newBook.durChapterPos = durChapterPos
         newBook.durChapterTime = durChapterTime
@@ -406,8 +397,8 @@ data class Book(
     }
 
     fun delete() {
-        if (ReadBook.isCurrentBook(bookUrl)) {
-            ReadBook.clearCurrentBook()
+        if (ReadBook.book?.bookUrl == bookUrl) {
+            ReadBook.book = null
         }
         appDb.bookChapterDao.delByBook(bookUrl)
         appDb.bookDao.delete(this)

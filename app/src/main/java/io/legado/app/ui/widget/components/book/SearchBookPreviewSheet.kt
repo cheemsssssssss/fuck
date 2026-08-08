@@ -33,7 +33,6 @@ import io.legado.app.ui.widget.components.button.ConfirmDismissButtonsRow
 import io.legado.app.ui.widget.components.image.cover.CoilBookCover
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 import io.legado.app.ui.widget.components.text.AppText
-import io.legado.app.utils.HtmlFormatter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -138,7 +137,7 @@ fun SearchBookPreviewSheet(
                 }
             }
 
-            val kinds = remember(book.wordCount, book.kind) { book.getKindList() }
+            val kinds = book.getKindList()
             if (kinds.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 val lazyListState = rememberLazyListState()
@@ -155,8 +154,8 @@ fun SearchBookPreviewSheet(
                 }
             }
 
-            val intro = remember(book.intro) { HtmlFormatter.formatDisplayText(book.intro) }
-            if (intro.isNotEmpty()) {
+            val intro = book.intro?.replace("\\s+".toRegex(), " ")?.trim()
+            if (!intro.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Box(
                     modifier = Modifier

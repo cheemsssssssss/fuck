@@ -76,30 +76,12 @@ import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReadRecordOverviewRouteScreen(
+fun ReadRecordOverviewScreen(
     viewModel: ReadRecordOverviewViewModel = koinViewModel(),
     onBackClick: () -> Unit,
     onBookClick: (String, String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    ReadRecordOverviewScreen(
-        state = state,
-        onIntent = viewModel::onIntent,
-        loadBookCover = viewModel::getBookCover,
-        onBackClick = onBackClick,
-        onBookClick = onBookClick,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ReadRecordOverviewScreen(
-    state: ReadRecordOverviewUiState,
-    onIntent: (ReadRecordOverviewIntent) -> Unit,
-    loadBookCover: suspend (String, String) -> String?,
-    onBackClick: () -> Unit,
-    onBookClick: (String, String) -> Unit,
-) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
 
     AppScaffold(
@@ -121,14 +103,14 @@ fun ReadRecordOverviewScreen(
         ) {
             PeriodSelector(
                 selectedPeriod = state.period,
-                onPeriodSelected = { onIntent(ReadRecordOverviewIntent.SetPeriod(it)) }
+                onPeriodSelected = { viewModel.setPeriod(it) }
             )
 
             DateNavigator(
                 period = state.period,
                 referenceDate = state.referenceDate,
-                onPrevClick = { onIntent(ReadRecordOverviewIntent.PreviousDate) },
-                onNextClick = { onIntent(ReadRecordOverviewIntent.NextDate) }
+                onPrevClick = { viewModel.prevDate() },
+                onNextClick = { viewModel.nextDate() }
             )
 
             LazyColumn(
@@ -143,27 +125,8 @@ fun ReadRecordOverviewScreen(
                 }
 
                 item {
-                    val readingTime = ReadRecordFormatter.hourMinuteDuration(state.totalTime)
-                    val readingTimeText = when {
-                        readingTime.hours > 0 && readingTime.minutes > 0 -> stringResource(
-                            R.string.hours_minutes_format,
-                            readingTime.hours,
-                            readingTime.minutes,
-                        )
-                        readingTime.hours > 0 -> stringResource(
-                            R.string.whole_hours_format,
-                            readingTime.hours,
-                        )
-                        else -> stringResource(
-                            R.string.minutes_format,
-                            readingTime.minutes,
-                        )
-                    }
                     val stats = listOf(
-                        StatItem(
-                            stringResource(R.string.reading_time),
-                            readingTimeText,
-                        ),
+                        StatItem(stringResource(R.string.reading_time), ReadRecordFormatter.formatDuration(state.totalTime)),
                         StatItem(stringResource(R.string.reading_days), stringResource(R.string.days_format, state.readingDays)),
                         StatItem(stringResource(R.string.total_read_books), stringResource(R.string.books_format, state.totalBooks)),
                         StatItem(stringResource(R.string.finished_books), stringResource(R.string.books_format, state.finishedBooks)),
@@ -179,12 +142,12 @@ fun ReadRecordOverviewScreen(
 
                 if (state.topBooks.isNotEmpty()) {
                     item {
-                        TopReadingListCard(state.topBooks, loadBookCover, onBookClick)
+                        TopReadingListCard(state.topBooks, viewModel, onBookClick)
                     }
                 }
 
                 item {
-                    ReadingCalendarCard(state, loadBookCover)
+                    ReadingCalendarCard(state, viewModel)
                 }
             }
         }
@@ -309,7 +272,7 @@ fun HeatmapCard(state: ReadRecordOverviewUiState) {
 @Composable
 fun TopReadingListCard(
     topBooks: List<ReadBookRanking>,
-    loadBookCover: suspend (String, String) -> String?,
+    viewModel: ReadRecordOverviewViewModel,
     onBookClick: (String, String) -> Unit
 ) {
     GlassCard(
@@ -339,7 +302,7 @@ fun TopReadingListCard(
             topBooks.forEachIndexed { index, book ->
                 var coverPath by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(book.bookName, book.bookAuthor) {
-                    coverPath = loadBookCover(book.bookName, book.bookAuthor)
+                    coverPath = viewModel.getBookCover(book.bookName, book.bookAuthor)
                 }
                 val rankingDescription = stringResource(
                     R.string.a11y_reading_ranking_item,
@@ -403,7 +366,7 @@ fun TopReadingListCard(
 @Composable
 fun ReadingCalendarCard(
     state: ReadRecordOverviewUiState,
-    loadBookCover: suspend (String, String) -> String?,
+    viewModel: ReadRecordOverviewViewModel
 ) {
     val currentMonth = YearMonth.from(state.referenceDate)
     val daysInMonth = currentMonth.lengthOfMonth()
@@ -458,7 +421,7 @@ fun ReadingCalendarCard(
                         ) {
                             if (dayOfMonth in 1..daysInMonth) {
                                 val date = currentMonth.atDay(dayOfMonth)
-                                CalendarDayCell(date, state, loadBookCover)
+                                CalendarDayCell(date, state, viewModel)
                             }
                         }
                     }
@@ -472,14 +435,14 @@ fun ReadingCalendarCard(
 fun CalendarDayCell(
     date: LocalDate,
     state: ReadRecordOverviewUiState,
-    loadBookCover: suspend (String, String) -> String?,
+    viewModel: ReadRecordOverviewViewModel
 ) {
     val topBook = state.dailyTopBook[date]
     var coverPath by remember { mutableStateOf<String?>(null) }
     
     LaunchedEffect(topBook) {
         topBook?.let { (name, author) ->
-            coverPath = loadBookCover(name, author)
+            coverPath = viewModel.getBookCover(name, author)
         }
     }
     val dayDescription = if (topBook != null) {

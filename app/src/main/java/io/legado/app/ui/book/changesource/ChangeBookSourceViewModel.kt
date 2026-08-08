@@ -8,13 +8,12 @@ import androidx.lifecycle.viewModelScope
 import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
-import io.legado.app.data.repository.BookSourceRepository
-import io.legado.app.data.repository.SearchRepository
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
@@ -22,6 +21,7 @@ import io.legado.app.help.book.primaryStr
 import io.legado.app.help.book.releaseHtmlData
 import io.legado.app.help.config.SourceConfig
 import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.help.source.SourceHelp
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.ui.config.otherConfig.OtherConfig
 import io.legado.app.utils.internString
@@ -56,11 +56,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 @Suppress("MemberVisibilityCanBePrivate")
-open class ChangeBookSourceViewModel(
-    application: Application,
-    private val searchRepository: SearchRepository,
-    private val bookSourceRepository: BookSourceRepository,
-) : BaseViewModel(application) {
+open class ChangeBookSourceViewModel(application: Application) : BaseViewModel(application) {
     private val threadCount = OtherConfig.threadCount
     private var searchPool: ExecutorCoroutineDispatcher? = null
     val searchStateData = MutableLiveData<Boolean>()
@@ -107,9 +103,9 @@ open class ChangeBookSourceViewModel(
 
         searchCallback = object : SourceCallback {
 
-            override suspend fun searchSuccess(searchBook: SearchBook) {
+            override fun searchSuccess(searchBook: SearchBook) {
                 searchBook.releaseHtmlData()
-                searchRepository.saveSearchBook(searchBook)
+                appDb.searchBookDao.insert(searchBook)
                 when {
                     screenKey.isEmpty() -> searchBooks.add(searchBook)
                     searchBook.name.contains(screenKey) -> searchBooks.add(searchBook)
@@ -188,7 +184,7 @@ open class ChangeBookSourceViewModel(
             .newFixedThreadPool(threadCount).asCoroutineDispatcher()
     }
 
-    suspend fun refresh(): Boolean {
+    fun refresh(): Boolean {
         getDbSearchBooks().let {
             searchBooks.clear()
             searchBooks.addAll(it)
@@ -204,7 +200,7 @@ open class ChangeBookSourceViewModel(
         execute {
             stopSearch()
             if (searchBooks.isNotEmpty()) {
-                searchRepository.deleteSearchBooks(searchBooks.toList())
+                appDb.searchBookDao.delete(*searchBooks.toTypedArray())
                 searchBooks.clear()
             }
             searchCallback?.upAdapter()
@@ -226,7 +222,7 @@ open class ChangeBookSourceViewModel(
             tocMap.clear()
             bookMap.clear()
             tocMapChapterCount = 0
-            bookSourceParts.add(bookSourceRepository.getBookSourcePart(origin)!!)
+            bookSourceParts.add(appDb.bookSourceDao.getBookSourcePart(origin)!!)
             searchBooks.removeIf { it.origin == origin }
             initSearchPool()
             search()
@@ -399,7 +395,7 @@ open class ChangeBookSourceViewModel(
                 searchStateData.postValue(true)
                 _isSearching.value = true
             }.mapParallelSafe(threadCount) {
-                val source = bookSourceRepository.getBookSource(it.origin)!!
+                val source = appDb.bookSourceDao.getBookSource(it.origin)!!
                 withTimeout(60000L) {
                     loadBookInfo(source, it.toBook())
                 }
@@ -412,7 +408,7 @@ open class ChangeBookSourceViewModel(
         }
     }
 
-    private suspend fun getDbSearchBooks(): List<SearchBook> {
+    private fun getDbSearchBooks(): List<SearchBook> {
         val searchScope = io.legado.app.ui.book.search.SearchScope(
             ChangeSourceConfig.searchScope
         )
@@ -420,8 +416,19 @@ open class ChangeBookSourceViewModel(
             searchScope.isAll() || searchScope.isSource() -> ""
             else -> searchScope.displayNames.firstOrNull() ?: ""
         }
-        val bookAuthor = if (ChangeSourceConfig.checkAuthor) author else ""
-        return searchRepository.findChangeSourceBooks(name, bookAuthor, screenKey, group)
+        return if (screenKey.isEmpty()) {
+            if (ChangeSourceConfig.checkAuthor) {
+                appDb.searchBookDao.changeSourceByGroup(name, author, group)
+            } else {
+                appDb.searchBookDao.changeSourceByGroup(name, "", group)
+            }
+        } else {
+            if (ChangeSourceConfig.checkAuthor) {
+                appDb.searchBookDao.changeSourceSearch(name, author, screenKey, group)
+            } else {
+                appDb.searchBookDao.changeSourceSearch(name, "", screenKey, group)
+            }
+        }
     }
 
     /**
@@ -472,7 +479,7 @@ open class ChangeBookSourceViewModel(
         return execute {
             val toc = tocMap[book.primaryStr()]
             if (toc != null) {
-                val source = bookSourceRepository.getBookSource(book.origin)
+                val source = appDb.bookSourceDao.getBookSource(book.origin)
                 return@execute Pair(toc, source!!)
             }
             val result = getToc(book).getOrThrow()
@@ -487,7 +494,7 @@ open class ChangeBookSourceViewModel(
 
     suspend fun getToc(book: Book): Result<Pair<List<BookChapter>, BookSource>> {
         return kotlin.runCatching {
-            val source = bookSourceRepository.getBookSource(book.origin)
+            val source = appDb.bookSourceDao.getBookSource(book.origin)
                 ?: throw NoStackTraceException("书源不存在")
             if (book.tocUrl.isEmpty()) {
                 WebBook.getBookInfoAwait(source, book)
@@ -499,7 +506,10 @@ open class ChangeBookSourceViewModel(
 
     fun disableSource(searchBook: SearchBook) {
         execute {
-            bookSourceRepository.disableSource(searchBook.origin)
+            appDb.bookSourceDao.getBookSource(searchBook.origin)?.let { source ->
+                source.enabled = false
+                appDb.bookSourceDao.update(source)
+            }
             searchBooks.remove(searchBook)
             searchCallback?.upAdapter()
         }
@@ -507,8 +517,11 @@ open class ChangeBookSourceViewModel(
 
     fun topSource(searchBook: SearchBook) {
         execute {
-            bookSourceRepository.moveSourceToTop(searchBook.origin)?.let { customOrder ->
-                searchBook.originOrder = customOrder
+            appDb.bookSourceDao.getBookSource(searchBook.origin)?.let { source ->
+                val minOrder = appDb.bookSourceDao.minOrder - 1
+                source.customOrder = minOrder
+                searchBook.originOrder = source.customOrder
+                appDb.bookSourceDao.update(source)
                 updateSource(searchBook)
             }
             searchCallback?.upAdapter()
@@ -517,22 +530,25 @@ open class ChangeBookSourceViewModel(
 
     fun bottomSource(searchBook: SearchBook) {
         execute {
-            bookSourceRepository.moveSourceToBottom(searchBook.origin)?.let { customOrder ->
-                searchBook.originOrder = customOrder
+            appDb.bookSourceDao.getBookSource(searchBook.origin)?.let { source ->
+                val maxOrder = appDb.bookSourceDao.maxOrder + 1
+                source.customOrder = maxOrder
+                searchBook.originOrder = source.customOrder
+                appDb.bookSourceDao.update(source)
                 updateSource(searchBook)
             }
             searchCallback?.upAdapter()
         }
     }
 
-    private suspend fun updateSource(searchBook: SearchBook) {
-        searchRepository.updateSearchBook(searchBook)
+    fun updateSource(searchBook: SearchBook) {
+        appDb.searchBookDao.update(searchBook)
     }
 
     fun del(searchBook: SearchBook) {
         execute {
-            bookSourceRepository.deleteSource(searchBook.origin)
-            searchRepository.deleteSearchBooks(listOf(searchBook))
+            SourceHelp.deleteBookSource(searchBook.origin)
+            appDb.searchBookDao.delete(searchBook)
         }
         searchBooks.remove(searchBook)
         searchCallback?.upAdapter()
@@ -576,7 +592,7 @@ open class ChangeBookSourceViewModel(
 
     interface SourceCallback {
 
-        suspend fun searchSuccess(searchBook: SearchBook)
+        fun searchSuccess(searchBook: SearchBook)
 
         fun upAdapter()
 

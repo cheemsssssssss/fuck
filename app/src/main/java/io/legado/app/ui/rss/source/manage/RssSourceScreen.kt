@@ -18,6 +18,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
+import io.legado.app.base.BaseRuleEvent
 import io.legado.app.data.entities.RssSource
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.widget.components.ActionItem
@@ -50,44 +52,23 @@ import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenu
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
 import io.legado.app.ui.widget.components.rules.RuleListScaffold
-import kotlinx.coroutines.flow.Flow
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun RssSourceRouteScreen(
+fun RssSourceScreen(
     viewModel: RssSourceViewModel = koinViewModel(),
     onBackClick: () -> Unit,
     onEditSource: (RssSource) -> Unit,
     onAddSource: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    RssSourceScreen(
-        state = uiState,
-        onIntent = viewModel::onIntent,
-        effects = viewModel.effects,
-        onBackClick = onBackClick,
-        onEditSource = onEditSource,
-        onAddSource = onAddSource,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun RssSourceScreen(
-    state: RssSourceUiState,
-    onIntent: (RssSourceIntent) -> Unit,
-    effects: Flow<RssSourceEffect>,
-    onBackClick: () -> Unit,
-    onEditSource: (RssSource) -> Unit,
-    onAddSource: () -> Unit,
-) {
     val context = LocalContext.current
-    val groups = state.groups
+    val uiState by viewModel.uiState.collectAsState()
+    val groups by viewModel.groupsFlow.collectAsStateWithLifecycle()
 
-    val rules = state.items
-    val selectedIds = state.selectedIds
+    val rules = uiState.items
+    val selectedIds = uiState.selectedIds
     val inSelectionMode = selectedIds.isNotEmpty()
 
     val listState = rememberLazyListState()
@@ -103,18 +84,18 @@ fun RssSourceScreen(
     var showImportMenu by remember { mutableStateOf(false) }
 
     val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
-        onIntent(RssSourceIntent.MoveItem(from.index, to.index))
+        viewModel.moveItemInList(from.index, to.index)
         hapticFeedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
     }
 
     val clipboardManager = LocalClipboard.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val importState = state.importState
+    val importState by viewModel.importState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
-        effects.collect { event ->
+        viewModel.events.collect { event ->
             when (event) {
-                is RssSourceEffect.ShowSnackbar -> {
+                is BaseRuleEvent.ShowSnackbar -> {
                     val result = snackbarHostState.showSnackbar(
                         message = event.message,
                         actionLabel = event.actionLabel,
@@ -136,7 +117,7 @@ fun RssSourceScreen(
             uri?.let {
                 context.contentResolver.openInputStream(it)?.use { stream ->
                     val text = stream.reader().readText()
-                    onIntent(RssSourceIntent.Import(text))
+                    viewModel.importSource(text)
                 }
             }
         }
@@ -145,7 +126,7 @@ fun RssSourceScreen(
     val exportDoc = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
         onResult = { uri ->
-            uri?.let { onIntent(RssSourceIntent.Export(it, rules, selectedIds)) }
+            uri?.let { viewModel.exportToUri(it, rules, selectedIds) }
         }
     )
 
@@ -155,7 +136,7 @@ fun RssSourceScreen(
         onDismissRequest = { showUrlInput = false },
         onConfirm = {
             showUrlInput = false
-            onIntent(RssSourceIntent.Import(it))
+            viewModel.importSource(it)
         }
     )
 
@@ -167,9 +148,9 @@ fun RssSourceScreen(
         suggestions = groups,
         onDismissRequest = { showAddToGroupDialog = false },
         onConfirm = { text ->
-            onIntent(RssSourceIntent.AddSelectionToGroup(selectedIds, text))
+            viewModel.selectionAddToGroups(selectedIds, text)
             showAddToGroupDialog = false
-            onIntent(RssSourceIntent.SetSelection(emptySet()))
+            viewModel.setSelection(emptySet())
         }
     )
 
@@ -180,9 +161,9 @@ fun RssSourceScreen(
         suggestions = groups,
         onDismissRequest = { showRemoveFromGroupDialog = false },
         onConfirm = { text ->
-            onIntent(RssSourceIntent.RemoveSelectionFromGroup(selectedIds, text))
+            viewModel.selectionRemoveFromGroups(selectedIds, text)
             showRemoveFromGroupDialog = false
-            onIntent(RssSourceIntent.SetSelection(emptySet()))
+            viewModel.setSelection(emptySet())
         }
     )
 
@@ -190,8 +171,8 @@ fun RssSourceScreen(
         show = showGroupManageSheet,
         groups = groups,
         onDismissRequest = { showGroupManageSheet = false },
-        onUpdateGroup = { old, new -> onIntent(RssSourceIntent.UpdateGroup(old, new)) },
-        onDeleteGroup = { onIntent(RssSourceIntent.DeleteGroup(it)) }
+        onUpdateGroup = { old, new -> viewModel.upGroup(old, new) },
+        onDeleteGroup = { viewModel.delGroup(it) }
     )
 
 
@@ -204,7 +185,7 @@ fun RssSourceScreen(
         },
         onUpload = {
             showFilePickerSheet = false
-            onIntent(RssSourceIntent.Upload(selectedIds, rules))
+            viewModel.uploadSelectedRules(selectedIds, rules)
         },
         allowExtensions = arrayOf("json")
     )
@@ -212,13 +193,11 @@ fun RssSourceScreen(
     BatchImportDialog(
         title = stringResource(R.string.import_rss_source),
         importState = importState,
-        onDismissRequest = { onIntent(RssSourceIntent.CancelImport) },
-        onToggleItem = { onIntent(RssSourceIntent.ToggleImportItem(it)) },
-        onToggleAll = { onIntent(RssSourceIntent.ToggleImportAll(it)) },
-        onUpdateItem = { index, source ->
-            onIntent(RssSourceIntent.UpdateImportItem(index, source))
-        },
-        onConfirm = { onIntent(RssSourceIntent.SaveImportedRules) },
+        onDismissRequest = { viewModel.cancelImport() },
+        onToggleItem = { viewModel.toggleImportSelection(it) },
+        onToggleAll = { viewModel.toggleImportAll(it) },
+        onUpdateItem = { index, source -> viewModel.updateImportItem(index, source) },
+        onConfirm = { viewModel.saveImportedRules() },
         itemTitle = { rule -> rule.sourceName },
         itemSubtitle = { rule ->
             rule.sourceUrl.takeIf { it.isNotBlank() }
@@ -227,7 +206,7 @@ fun RssSourceScreen(
 
     LaunchedEffect(reorderableState.isAnyItemDragging) {
         if (!reorderableState.isAnyItemDragging) {
-            onIntent(RssSourceIntent.SaveSortOrder)
+            viewModel.saveSortOrder()
         }
     }
 
@@ -237,7 +216,7 @@ fun RssSourceScreen(
         title = stringResource(R.string.delete),
         confirmText = stringResource(R.string.ok),
         onConfirm = { rule ->
-            onIntent(RssSourceIntent.Delete(rule))
+            viewModel.del(rule)
             showDeleteRuleDialog = null
         },
         dismissText = stringResource(R.string.cancel),
@@ -246,27 +225,27 @@ fun RssSourceScreen(
 
     RuleListScaffold(
         title = stringResource(R.string.rss_source),
-        subtitle = state.groupFilterName ?: stringResource(R.string.all),
-        state = state,
+        subtitle = uiState.groupFilterName ?: stringResource(R.string.all),
+        state = uiState,
         onBackClick = { onBackClick() },
-        onSearchToggle = { active -> onIntent(RssSourceIntent.SetSearchMode(active)) },
-        onSearchQueryChange = { onIntent(RssSourceIntent.SetSearchQuery(it)) },
+        onSearchToggle = { active -> viewModel.setSearchMode(active) },
+        onSearchQueryChange = { viewModel.setSearchKey(it) },
         searchPlaceholder = stringResource(R.string.search_rss_source),
-        onClearSelection = { onIntent(RssSourceIntent.SetSelection(emptySet())) },
-        onSelectAll = { onIntent(RssSourceIntent.SetSelection(rules.map { it.id }.toSet())) },
+        onClearSelection = { viewModel.setSelection(emptySet()) },
+        onSelectAll = { viewModel.setSelection(rules.map { it.id }.toSet()) },
         onSelectInvert = {
             val allIds = rules.map { it.id }.toSet()
-            onIntent(RssSourceIntent.SetSelection(allIds - selectedIds))
+            viewModel.setSelection(allIds - selectedIds)
         },
         topBarActions = {},
         selectionSecondaryActions = listOf(
             ActionItem(text = stringResource(R.string.enable), onClick = {
-                onIntent(RssSourceIntent.EnableSelection(selectedIds))
-                onIntent(RssSourceIntent.SetSelection(emptySet()))
+                viewModel.enableSelectionByIds(selectedIds)
+                viewModel.setSelection(emptySet())
             }),
             ActionItem(text = stringResource(R.string.disable_selection), onClick = {
-                onIntent(RssSourceIntent.DisableSelection(selectedIds))
-                onIntent(RssSourceIntent.SetSelection(emptySet()))
+                viewModel.disableSelectionByIds(selectedIds)
+                viewModel.setSelection(emptySet())
             }),
             ActionItem(
                 text = stringResource(R.string.add_group),
@@ -278,13 +257,13 @@ fun RssSourceScreen(
                 text = stringResource(R.string.export),
                 onClick = { showFilePickerSheet = true }),
             ActionItem(text = stringResource(R.string.check_selected_interval), onClick = {
-                onIntent(RssSourceIntent.CheckSelectedInterval(selectedIds, rules))
+                viewModel.checkSelectedInterval(selectedIds, rules)
             })
         ),
         onDeleteSelected = { ids ->
             @Suppress("UNCHECKED_CAST")
-            onIntent(RssSourceIntent.DeleteSelection(ids as Set<String>))
-            onIntent(RssSourceIntent.SetSelection(emptySet()))
+            viewModel.delSelectionByIds(ids as Set<String>)
+            viewModel.setSelection(emptySet())
         },
         onAddClick = { onAddSource() },
         snackbarHostState = snackbarHostState,
@@ -323,7 +302,7 @@ fun RssSourceScreen(
                         onClick = {
                             showImportMenu = false
                             dismiss()
-                            onIntent(RssSourceIntent.ImportDefault)
+                            viewModel.importDefault()
                         }
                     )
                 }
@@ -331,32 +310,29 @@ fun RssSourceScreen(
             PillDivider()
             RoundDropdownMenuItem(
                 text = stringResource(R.string.all),
-                onClick = { dismiss(); onIntent(RssSourceIntent.SetGroupFilter(null)) }
+                onClick = { dismiss(); viewModel.setGroupFilter(null) }
             )
             RoundDropdownMenuItem(
                 text = stringResource(R.string.enabled),
-                onClick = { dismiss(); onIntent(RssSourceIntent.SetGroupFilter(RssSourceViewModel.FILTER_ENABLED)) }
+                onClick = { dismiss(); viewModel.setGroupFilter(RssSourceViewModel.FILTER_ENABLED) }
             )
             RoundDropdownMenuItem(
                 text = stringResource(R.string.disabled),
-                onClick = { dismiss(); onIntent(RssSourceIntent.SetGroupFilter(RssSourceViewModel.FILTER_DISABLED)) }
+                onClick = { dismiss(); viewModel.setGroupFilter(RssSourceViewModel.FILTER_DISABLED) }
             )
             RoundDropdownMenuItem(
                 text = stringResource(R.string.need_login),
-                onClick = { dismiss(); onIntent(RssSourceIntent.SetGroupFilter(RssSourceViewModel.FILTER_LOGIN)) }
+                onClick = { dismiss(); viewModel.setGroupFilter(RssSourceViewModel.FILTER_LOGIN) }
             )
             RoundDropdownMenuItem(
                 text = stringResource(R.string.no_group),
-                onClick = { dismiss(); onIntent(RssSourceIntent.SetGroupFilter(RssSourceViewModel.FILTER_NO_GROUP)) }
+                onClick = { dismiss(); viewModel.setGroupFilter(RssSourceViewModel.FILTER_NO_GROUP) }
             )
             PillDivider()
             groups.forEach { group ->
                 RoundDropdownMenuItem(
                     text = group,
-                    onClick = {
-                        dismiss()
-                        onIntent(RssSourceIntent.SetGroupFilter("${RssSourceViewModel.PREFIX_GROUP}$group"))
-                    }
+                    onClick = { dismiss(); viewModel.setGroupFilter("${RssSourceViewModel.PREFIX_GROUP}$group") }
                 )
             }
         }
@@ -377,16 +353,14 @@ fun RssSourceScreen(
                         key = item.id,
                         reorderIndex = rules.indexOf(item),
                         reorderItemCount = rules.size,
-                        onMoveItem = { from, to -> onIntent(RssSourceIntent.MoveItem(from, to)) },
+                        onMoveItem = viewModel::moveItemInList,
                         title = item.name,
                         subtitle = item.group,
                         isEnabled = item.isEnabled,
                         isSelected = selectedIds.contains(item.id),
                         inSelectionMode = inSelectionMode,
-                        onToggleSelection = { onIntent(RssSourceIntent.ToggleSelection(item.id)) },
-                        onEnabledChange = { enabled ->
-                            onIntent(RssSourceIntent.Update(item.source.copy(enabled = enabled)))
-                        },
+                        onToggleSelection = { viewModel.toggleSelection(item.id) },
+                        onEnabledChange = { enabled -> viewModel.update(item.source.copy(enabled = enabled)) },
                         onClickEdit = { onEditSource(item.source) },
                         trailingAction = {
                             SmallPlainButton(
@@ -403,7 +377,7 @@ fun RssSourceScreen(
                     listState = listState,
                     items = rules,
                     selectedIds = selectedIds,
-                    onSelectionChange = { onIntent(RssSourceIntent.SetSelection(it)) },
+                    onSelectionChange = { viewModel.setSelection(it) },
                     idProvider = { it.id },
                     modifier = Modifier
                         .fillMaxHeight()

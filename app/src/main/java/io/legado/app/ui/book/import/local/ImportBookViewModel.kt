@@ -13,13 +13,11 @@ import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.AppPattern.archiveFileRegex
 import io.legado.app.constant.AppPattern.bookFileRegex
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
-import io.legado.app.data.repository.BookImportRepository
-import io.legado.app.domain.gateway.ImportBookSettingsGateway
-import io.legado.app.domain.gateway.OtherSettingsGateway
-import io.legado.app.domain.model.settings.ImportBookSettings
-import io.legado.app.domain.model.settings.OtherSettings
 import io.legado.app.model.localBook.LocalBook
+import io.legado.app.ui.config.importBookConfig.ImportBookConfig
+import io.legado.app.ui.config.otherConfig.OtherConfig
 import io.legado.app.ui.widget.components.list.InteractionState
 import io.legado.app.ui.widget.components.list.ListUiState
 import io.legado.app.utils.AlphanumComparator
@@ -32,11 +30,11 @@ import io.legado.app.utils.isUri
 import io.legado.app.utils.list
 import io.legado.app.utils.mapParallel
 import io.legado.app.utils.takePersistablePermissionSafely
+import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.Channel.Factory.UNLIMITED
 import kotlinx.coroutines.delay
@@ -64,8 +62,7 @@ data class ImportBookUiState(
     val interaction: InteractionState = InteractionState(),
     val pathNames: List<String> = emptyList(),
     val canGoBack: Boolean = false,
-    val sort: Int = 0,
-    val fileNameRule: String = "",
+    val sort: Int = 0
 ) : ListUiState<ImportBook> {
     override val isSearch: Boolean get() = interaction.isSearchMode
     override val isLoading: Boolean get() = interaction.isLoading
@@ -89,14 +86,12 @@ sealed interface ImportBookIntent {
     data class NavigateToLevel(val level: Int) : ImportBookIntent
     data object SelectAll : ImportBookIntent
     data object SelectInvert : ImportBookIntent
-    data object ClearSelection : ImportBookIntent
     data object AddToBookshelf : ImportBookIntent
     data class AddSingleToBookshelf(val item: ImportBook) : ImportBookIntent
     data object DeleteSelection : ImportBookIntent
     data class ItemClick(val item: ImportBook) : ImportBookIntent
     data class ArchiveEntrySelected(val fileDoc: FileDoc, val fileName: String) : ImportBookIntent
     data class ImportArchiveConfirmed(val fileDoc: FileDoc, val fileName: String) : ImportBookIntent
-    data class SetFileNameRule(val value: String) : ImportBookIntent
 }
 
 sealed interface ImportBookEffect {
@@ -109,15 +104,9 @@ sealed interface ImportBookEffect {
     data class ShowArchiveEntries(val fileDoc: FileDoc, val fileNames: List<String>) : ImportBookEffect
     data class ShowImportArchiveDialog(val fileDoc: FileDoc, val fileName: String) : ImportBookEffect
     data class ShowToastRes(val resId: Int) : ImportBookEffect
-    data class ShowToast(val message: String) : ImportBookEffect
 }
 
-class ImportBookViewModel(
-    application: Application,
-    private val importBookSettingsGateway: ImportBookSettingsGateway,
-    private val otherSettingsGateway: OtherSettingsGateway,
-    private val repository: BookImportRepository,
-) : BaseViewModel(application) {
+class ImportBookViewModel(application: Application) : BaseViewModel(application) {
 
     private enum class SourceMode {
         CURRENT_DIR,
@@ -136,7 +125,7 @@ class ImportBookViewModel(
     )
 
     private val _state = MutableStateFlow(
-        InternalState(sort = importBookSettingsGateway.currentSettings.localBookImportSort)
+        InternalState(sort = ImportBookConfig.localBookImportSort)
     )
     private val _effects = MutableSharedFlow<ImportBookEffect>(extraBufferCapacity = 1)
     val effects = _effects.asSharedFlow()
@@ -151,7 +140,7 @@ class ImportBookViewModel(
                 _effects.tryEmit(
                     ImportBookEffect.RequestFolderPicker(
                         target = ImportFolderPickTarget.IMPORT_FOLDER,
-                        initialUri = importBookSettingsGateway.currentSettings.importBookPath
+                        initialUri = ImportBookConfig.importBookPath
                             ?.takeIf { it.isUri() }
                             ?.toUri()
                     )
@@ -168,7 +157,6 @@ class ImportBookViewModel(
             is ImportBookIntent.NavigateToLevel -> navigateToLevel(intent.level)
             ImportBookIntent.SelectAll -> selectAllCheckable()
             ImportBookIntent.SelectInvert -> invertSelection()
-            ImportBookIntent.ClearSelection -> clearSelection()
             ImportBookIntent.AddToBookshelf -> addSelectedToBookshelf()
             is ImportBookIntent.AddSingleToBookshelf -> addSingleToBookshelf(intent.item)
             ImportBookIntent.DeleteSelection -> deleteSelectedDocs()
@@ -182,17 +170,13 @@ class ImportBookViewModel(
                 intent.fileDoc,
                 intent.fileName
             )
-            is ImportBookIntent.SetFileNameRule -> {
-                updateImportBookSetting { it.copy(bookImportFileName = intent.value) }
-            }
         }
     }
 
     val uiState = combine(
         _state,
-        repository.flowLocalBooks(),
-        importBookSettingsGateway.settings,
-    ) { state, localBooks, settings ->
+        appDb.bookDao.flowLocal()
+    ) { state, localBooks ->
         val localFileNames = localBooks.asSequence().map { it.originName }.toSet()
 
         val docs = state.sourceDocs.map { fileDoc ->
@@ -236,8 +220,7 @@ class ImportBookViewModel(
             interaction = state.interaction,
             pathNames = pathNames,
             canGoBack = state.subDocs.isNotEmpty(),
-            sort = state.sort,
-            fileNameRule = settings.bookImportFileName.orEmpty(),
+            sort = state.sort
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -249,7 +232,7 @@ class ImportBookViewModel(
     fun hasRootDoc(): Boolean = _state.value.rootDoc != null
 
     private fun initialize() {
-        val defaultPath = otherSettingsGateway.currentSettings.defaultBookTreeUri?.takeIf { it.isUri() }
+        val defaultPath = OtherConfig.defaultBookTreeUri?.takeIf { it.isUri() }
         val effectiveDefaultPath = defaultPath ?: firstPersistedTreeUri()?.toString()
         if (effectiveDefaultPath.isNullOrBlank()) {
             _effects.tryEmit(
@@ -257,12 +240,12 @@ class ImportBookViewModel(
             )
             return
         }
-        if (otherSettingsGateway.currentSettings.defaultBookTreeUri != effectiveDefaultPath) {
-            updateOtherSetting { it.copy(defaultBookTreeUri = effectiveDefaultPath) }
+        if (OtherConfig.defaultBookTreeUri != effectiveDefaultPath) {
+            OtherConfig.defaultBookTreeUri = effectiveDefaultPath
         }
-        val importPath = importBookSettingsGateway.currentSettings.importBookPath
+        val importPath = ImportBookConfig.importBookPath
         if (importPath.isNullOrBlank() || !importPath.isUri()) {
-            updateImportBookSetting { it.copy(importBookPath = effectiveDefaultPath) }
+            ImportBookConfig.importBookPath = effectiveDefaultPath
         }
         initRootDoc(changedFolder = true)
         startAutoSync()
@@ -273,16 +256,16 @@ class ImportBookViewModel(
         val pickedUri = persistFolderPermission(uri)
         when (target) {
             ImportFolderPickTarget.DEFAULT_BOOK -> {
-                updateOtherSetting { it.copy(defaultBookTreeUri = pickedUri.toString()) }
-                if (importBookSettingsGateway.currentSettings.importBookPath.isNullOrBlank()) {
-                    updateImportBookSetting { it.copy(importBookPath = pickedUri.toString()) }
+                OtherConfig.defaultBookTreeUri = pickedUri.toString()
+                if (ImportBookConfig.importBookPath.isNullOrBlank()) {
+                    ImportBookConfig.importBookPath = OtherConfig.defaultBookTreeUri
                 }
             }
 
             ImportFolderPickTarget.IMPORT_FOLDER -> {
-                updateImportBookSetting { it.copy(importBookPath = pickedUri.toString()) }
-                if (otherSettingsGateway.currentSettings.defaultBookTreeUri.isNullOrBlank()) {
-                    updateOtherSetting { it.copy(defaultBookTreeUri = pickedUri.toString()) }
+                ImportBookConfig.importBookPath = pickedUri.toString()
+                if (OtherConfig.defaultBookTreeUri.isNullOrBlank()) {
+                    OtherConfig.defaultBookTreeUri = pickedUri.toString()
                 }
             }
         }
@@ -317,18 +300,18 @@ class ImportBookViewModel(
             return
         }
         val candidates = linkedSetOf<String>().apply {
-            importBookSettingsGateway.currentSettings.importBookPath
+            ImportBookConfig.importBookPath
                 ?.takeIf { it.isNotBlank() && it.isUri() }
                 ?.let(::add)
-            otherSettingsGateway.currentSettings.defaultBookTreeUri
+            OtherConfig.defaultBookTreeUri
                 ?.takeIf { it.isNotBlank() && it.isUri() }
                 ?.let(::add)
         }
         if (candidates.isEmpty()) {
             firstPersistedTreeUri()?.toString()?.let { persistedPath ->
                 if (trySetRootDoc(persistedPath)) {
-                    updateOtherSetting { it.copy(defaultBookTreeUri = persistedPath) }
-                    updateImportBookSetting { it.copy(importBookPath = persistedPath) }
+                    OtherConfig.defaultBookTreeUri = persistedPath
+                    ImportBookConfig.importBookPath = persistedPath
                     return
                 }
             }
@@ -340,8 +323,8 @@ class ImportBookViewModel(
 
         for (path in candidates) {
             if (trySetRootDoc(path)) {
-                if (importBookSettingsGateway.currentSettings.importBookPath != path) {
-                    updateImportBookSetting { it.copy(importBookPath = path) }
+                if (ImportBookConfig.importBookPath != path) {
+                    ImportBookConfig.importBookPath = path
                 }
                 return
             }
@@ -351,7 +334,7 @@ class ImportBookViewModel(
             if (persistedUri != null) {
                 val persistedPath = persistedUri.toString()
                 if (trySetRootDoc(persistedPath)) {
-                    updateImportBookSetting { it.copy(importBookPath = persistedPath) }
+                    ImportBookConfig.importBookPath = persistedPath
                     return
                 }
             }
@@ -359,8 +342,8 @@ class ImportBookViewModel(
 
         firstPersistedTreeUri()?.toString()?.let { persistedPath ->
             if (trySetRootDoc(persistedPath)) {
-                updateOtherSetting { it.copy(defaultBookTreeUri = persistedPath) }
-                updateImportBookSetting { it.copy(importBookPath = persistedPath) }
+                OtherConfig.defaultBookTreeUri = persistedPath
+                ImportBookConfig.importBookPath = persistedPath
                 return
             }
         }
@@ -495,7 +478,7 @@ class ImportBookViewModel(
 
     fun setSort(sort: Int) {
         _state.update { it.copy(sort = sort) }
-        updateImportBookSetting { it.copy(localBookImportSort = sort) }
+        ImportBookConfig.localBookImportSort = sort
     }
 
     fun setSearchMode(isSearch: Boolean) {
@@ -556,10 +539,10 @@ class ImportBookViewModel(
         execute {
             LocalBook.importFiles(selectedBooks.map { it.file.uri })
         }.onError {
-            _effects.tryEmit(ImportBookEffect.ShowToast("添加书架失败，请尝试重新选择文件夹"))
+            context.toastOnUi("添加书架失败，请尝试重新选择文件夹")
             AppLog.put("添加书架失败\n${it.localizedMessage}", it)
         }.onSuccess {
-            _effects.tryEmit(ImportBookEffect.ShowToast("添加书架成功"))
+            context.toastOnUi("添加书架成功")
         }.onFinally {
             clearSelection()
         }
@@ -571,10 +554,10 @@ class ImportBookViewModel(
         execute {
             LocalBook.importFiles(uris)
         }.onError {
-            _effects.tryEmit(ImportBookEffect.ShowToast("添加书架失败，请重新选择书籍文件"))
+            context.toastOnUi("添加书架失败，请重新选择书籍文件")
             AppLog.put("添加书架失败\n${it.localizedMessage}", it)
         }.onSuccess {
-            _effects.tryEmit(ImportBookEffect.ShowToast("添加书架成功"))
+            context.toastOnUi("添加书架成功")
         }
     }
 
@@ -583,10 +566,10 @@ class ImportBookViewModel(
         execute {
             LocalBook.importFiles(listOf(item.file.uri))
         }.onError {
-            _effects.tryEmit(ImportBookEffect.ShowToast("添加书架失败，请尝试重新选择文件夹"))
+            context.toastOnUi("添加书架失败，请尝试重新选择文件夹")
             AppLog.put("添加书架失败\n${it.localizedMessage}", it)
         }.onSuccess {
-            _effects.tryEmit(ImportBookEffect.ShowToast("添加书架成功"))
+            context.toastOnUi("添加书架成功")
         }.onFinally {
             _state.update { state ->
                 state.copy(selectedIds = state.selectedIds - item.selectionId)
@@ -604,10 +587,13 @@ class ImportBookViewModel(
 
     private fun onImportedFileClick(fileDoc: FileDoc) {
         if (!ArchiveUtils.isArchive(fileDoc.name)) {
-            viewModelScope.launch {
-                repository.findAndRebind(fileDoc.name, fileDoc.toString())?.let { book ->
-                    _effects.tryEmit(ImportBookEffect.OpenBook(book))
+            appDb.bookDao.getBookByFileName(fileDoc.name)?.let { book ->
+                val filePath = fileDoc.toString()
+                if (book.bookUrl != filePath) {
+                    book.bookUrl = filePath
+                    appDb.bookDao.insert(book)
                 }
+                _effects.tryEmit(ImportBookEffect.OpenBook(book))
             }
             return
         }
@@ -625,13 +611,9 @@ class ImportBookViewModel(
     }
 
     private fun onArchiveEntrySelected(fileDoc: FileDoc, fileName: String) {
-        viewModelScope.launch {
-            val book = repository.findByFileName(fileName)
-            _effects.tryEmit(
-                book?.let(ImportBookEffect::OpenBook)
-                    ?: ImportBookEffect.ShowImportArchiveDialog(fileDoc, fileName)
-            )
-        }
+        appDb.bookDao.getBookByFileName(fileName)?.let {
+            _effects.tryEmit(ImportBookEffect.OpenBook(it))
+        } ?: _effects.tryEmit(ImportBookEffect.ShowImportArchiveDialog(fileDoc, fileName))
     }
 
     private fun addArchiveToBookShelf(fileDoc: FileDoc, fileName: String) {
@@ -693,9 +675,7 @@ class ImportBookViewModel(
                 }
             }.onFailure {
                 withContext(Main) {
-                    _effects.tryEmit(
-                        ImportBookEffect.ShowToast("扫描文件夹出错\n${it.localizedMessage}")
-                    )
+                    context.toastOnUi("扫描文件夹出错\n${it.localizedMessage}")
                 }
                 _state.update { state ->
                     state.copy(interaction = state.interaction.copy(isLoading = false))
@@ -734,9 +714,7 @@ class ImportBookViewModel(
                 )
             }
         }.onError {
-            _effects.tryEmit(
-                ImportBookEffect.ShowToast("获取文件列表出错\n${it.localizedMessage}")
-            )
+            context.toastOnUi("获取文件列表出错\n${it.localizedMessage}")
             _state.update { state ->
                 state.copy(interaction = state.interaction.copy(isLoading = false))
             }
@@ -830,18 +808,6 @@ class ImportBookViewModel(
             .collect {}
 
         return docs
-    }
-
-    private fun updateImportBookSetting(transform: (ImportBookSettings) -> ImportBookSettings) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            importBookSettingsGateway.update(transform)
-        }
-    }
-
-    private fun updateOtherSetting(transform: (OtherSettings) -> OtherSettings) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            otherSettingsGateway.update(transform)
-        }
     }
 
     override fun onCleared() {

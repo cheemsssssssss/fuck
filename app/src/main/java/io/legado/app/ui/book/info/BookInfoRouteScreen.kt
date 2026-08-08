@@ -11,15 +11,12 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
-import io.legado.app.data.entities.BookGroup
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
@@ -27,13 +24,18 @@ import io.legado.app.model.SourceCallBack
 import io.legado.app.ui.book.audio.AudioPlayActivity
 import io.legado.app.ui.book.info.edit.BookInfoEditActivity
 import io.legado.app.ui.book.manga.ReadMangaActivity
+import io.legado.app.ui.book.source.edit.BookSourceEditActivity
 import io.legado.app.ui.book.toc.TocActivityResult
+import io.legado.app.ui.config.otherConfig.OtherConfig
+import io.legado.app.ui.config.readMangaConfig.ReadMangaConfig
 import io.legado.app.ui.file.HandleFileContract
+import io.legado.app.ui.login.SourceLoginActivity
+import io.legado.app.ui.widget.dialog.VariableDialog
 import io.legado.app.utils.StartActivityContract
 import io.legado.app.utils.openFileUri
 import io.legado.app.utils.sendToClip
-import io.legado.app.utils.toastOnUi
-import kotlinx.collections.immutable.persistentListOf
+import io.legado.app.utils.showDialogFragment
+import io.legado.app.utils.startActivity
 import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -48,32 +50,24 @@ fun BookInfoRouteScreen(
     onBack: () -> Unit,
     onFinish: (resultCode: Int?, afterTransition: Boolean) -> Unit,
     onOpenSearch: (String) -> Unit,
-    onOpenBookSourceEdit: (String) -> Unit,
-    onOpenSourceLogin: (String) -> Unit,
     onOpenReader: (bookUrl: String, inBookshelf: Boolean, chapterChanged: Boolean) -> Unit = { _, _, _ -> },
     onNavigateToBookInfo: (name: String?, author: String?, bookUrl: String, origin: String?, coverPath: String?) -> Unit = { _, _, _, _, _ -> },
     onNavigateToExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit = { _, _, _ -> },
-    onOpenCharacterDetail: (bookUrl: String, characterId: String?) -> Unit = { _, _ -> },
-    onOpenCharacterNetwork: (bookUrl: String) -> Unit = {},
-    onOpenCharacterList: (bookUrl: String) -> Unit = {},
-    onOpenKnowledgeList: (bookUrl: String) -> Unit = {},
-    onOpenEventList: (bookUrl: String) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     sharedCoverKey: String? = null,
+    onRegisterVariableSetter: (((String, String?) -> Unit)?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as AppCompatActivity
     val lifecycleOwner = LocalLifecycleOwner.current
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val showMangaUi by rememberUpdatedState(uiState.showMangaUi)
 
     val tocActivityResult = rememberLauncherForActivityResult(TocActivityResult()) {
         viewModel.onTocResult(it)
     }
     val localBookTreeSelect = rememberLauncherForActivityResult(HandleFileContract()) {
         it.uri?.let { treeUri ->
-            viewModel.onIntent(BookInfoIntent.SetDefaultBookTreeUri(treeUri.toString()))
+            OtherConfig.defaultBookTreeUri = treeUri.toString()
         }
     }
     val infoEditResult = rememberLauncherForActivityResult(
@@ -81,6 +75,13 @@ fun BookInfoRouteScreen(
     ) {
         if (it.resultCode == Activity.RESULT_OK) {
             viewModel.onInfoEdited()
+        }
+    }
+    val editSourceResult = rememberLauncherForActivityResult(
+        StartActivityContract(BookSourceEditActivity::class.java)
+    ) {
+        if (it.resultCode != Activity.RESULT_CANCELED) {
+            viewModel.onSourceEdited()
         }
     }
     val readBookResult = rememberLauncherForActivityResult(
@@ -99,6 +100,12 @@ fun BookInfoRouteScreen(
         )
     }
 
+    DisposableEffect(viewModel) {
+        onRegisterVariableSetter(viewModel::setVariable)
+        onDispose {
+            onRegisterVariableSetter(null)
+        }
+    }
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -115,7 +122,6 @@ fun BookInfoRouteScreen(
     LaunchedEffect(viewModel, activity) {
         viewModel.effects.collectLatest { effect ->
             when (effect) {
-                is BookInfoEffect.ShowMessage -> context.toastOnUi(effect.message)
                 is BookInfoEffect.Finish -> {
                     onFinish(effect.resultCode, effect.afterTransition)
                 }
@@ -129,7 +135,7 @@ fun BookInfoRouteScreen(
                 is BookInfoEffect.OpenReader -> {
                     val cls = when {
                         effect.book.isAudio -> AudioPlayActivity::class.java
-                        !effect.book.isLocal && effect.book.isImage && showMangaUi -> {
+                        !effect.book.isLocal && effect.book.isImage && ReadMangaConfig.showMangaUi -> {
                             ReadMangaActivity::class.java
                         }
 
@@ -154,11 +160,16 @@ fun BookInfoRouteScreen(
 
                 is BookInfoEffect.OpenToc -> tocActivityResult.launch(effect.bookUrl)
                 is BookInfoEffect.OpenBookSourceEdit -> {
-                    onOpenBookSourceEdit(effect.sourceUrl)
+                    editSourceResult.launch {
+                        putExtra("sourceUrl", effect.sourceUrl)
+                    }
                 }
 
                 is BookInfoEffect.OpenSourceLogin -> {
-                    onOpenSourceLogin(effect.sourceUrl)
+                    activity.startActivity<SourceLoginActivity> {
+                        putExtra("type", "bookSource")
+                        putExtra("key", effect.sourceUrl)
+                    }
                 }
 
                 BookInfoEffect.OpenSelectBooksDir -> localBookTreeSelect.launch {
@@ -170,6 +181,16 @@ fun BookInfoRouteScreen(
                     runSourceCallback(activity, effect, viewModel, onOpenSearch)
                 }
 
+                is BookInfoEffect.ShowVariableDialog -> {
+                    activity.showDialogFragment(
+                        VariableDialog(
+                            effect.title,
+                            effect.key,
+                            effect.variable,
+                            effect.comment,
+                        )
+                    )
+                }
 
                 is BookInfoEffect.NavigateToBookInfo -> {
                     onNavigateToBookInfo(effect.name, effect.author, effect.bookUrl, effect.origin, effect.coverPath)
@@ -178,34 +199,12 @@ fun BookInfoRouteScreen(
                 is BookInfoEffect.NavigateToExploreShow -> {
                     onNavigateToExploreShow(effect.title, effect.sourceUrl, effect.exploreUrl)
                 }
-
-                is BookInfoEffect.OpenCharacterDetail -> {
-                    onOpenCharacterDetail(effect.bookUrl, effect.characterId)
-                }
-
-                is BookInfoEffect.OpenCharacterNetwork -> {
-                    onOpenCharacterNetwork(effect.bookUrl)
-                }
-
-                is BookInfoEffect.OpenKnowledgeList -> {
-                    onOpenKnowledgeList(effect.bookUrl)
-                }
-
-                is BookInfoEffect.OpenCharacterList -> {
-                    onOpenCharacterList(effect.bookUrl)
-                }
-
-                is BookInfoEffect.OpenEventList -> {
-                    onOpenEventList(effect.bookUrl)
-                }
             }
         }
     }
 
     BookInfoScreen(
-        state = uiState,
-        groups = viewModel.allGroups
-            .collectAsStateWithLifecycle(persistentListOf<BookGroup>()).value,
+        state = viewModel.uiState.collectAsStateWithLifecycle().value,
         onIntent = viewModel::onIntent,
         onBack = onBack,
         sharedTransitionScope = sharedTransitionScope,

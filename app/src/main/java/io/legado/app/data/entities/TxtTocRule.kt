@@ -2,7 +2,6 @@ package io.legado.app.data.entities
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
-import com.google.gson.annotations.SerializedName
 
 
 @Entity(tableName = "txtTocRules")
@@ -10,9 +9,7 @@ data class TxtTocRule(
     @PrimaryKey
     var id: Long = System.currentTimeMillis(),
     var name: String = "",
-    @SerializedName(value = "chapterRule", alternate = ["rule"])
-    var chapterRule: String = "",
-    var volumeRule: String = "",
+    var rule: String = "",
     var example: String? = null,
     var serialNumber: Int = -1,
     var enable: Boolean = true

@@ -16,22 +16,15 @@ import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.isLocal
-import io.legado.app.help.book.isLocalModified
 import io.legado.app.help.book.isLocalTxt
 import io.legado.app.help.book.isPdf
 import io.legado.app.help.book.isSameNameAuthor
 import io.legado.app.help.book.readSimulating
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.book.update
-import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.globalExecutor
-import io.legado.app.model.ReadBook.callBack
-import io.legado.app.model.ReadBook.publishSnapshot
-import io.legado.app.model.ReadBook.renderCallBack
-import io.legado.app.model.ReadBook.snapshot
-import io.legado.app.model.localBook.LocalBook
 import io.legado.app.model.localBook.TextFile
 import io.legado.app.model.translation.TranslationChapterState
 import io.legado.app.model.translation.TranslationChapterStatus
@@ -39,27 +32,16 @@ import io.legado.app.model.translation.TranslationManager
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.service.BaseReadAloudService
 import io.legado.app.service.CacheBookService
-import io.legado.app.ui.book.read.ConfigUpdateAction
-import io.legado.app.ui.book.read.ReadConfigUpdateBus
 import io.legado.app.ui.book.read.page.entities.TextChapter
 import io.legado.app.ui.book.read.page.entities.TextPage
 import io.legado.app.ui.book.read.page.provider.ChapterProvider
 import io.legado.app.ui.book.read.page.provider.LayoutProgressListener
-import io.legado.app.ui.book.read.pageestimate.ChapterContentHasher
-import io.legado.app.ui.book.read.pageestimate.ChapterLengthInfo
-import io.legado.app.ui.book.read.pageestimate.LocalPageEstimateCalibrationStore
-import io.legado.app.ui.book.read.pageestimate.LocalPageEstimateMetrics
-import io.legado.app.ui.book.read.pageestimate.PageEstimateConfig
-import io.legado.app.ui.book.read.pageestimate.PageEstimateMetrics
-import io.legado.app.ui.book.read.pageestimate.RoomExactChapterPageCountStore
-import io.legado.app.ui.book.read.pageestimate.WholeBookPageCoordinator
-import io.legado.app.ui.book.read.pageestimate.WholeBookPageState
 import io.legado.app.ui.config.readConfig.ReadConfig
-import io.legado.app.utils.dpToPx
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.stackTraceStr
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.Job
@@ -67,13 +49,9 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -85,62 +63,24 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import splitties.init.appCtx
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
 
 
-/**
- * ReadBook 会话的权威只读快照。
- *
- * 只承载 ReadBook **自己拥有、并在受控 mutator 中重新发布**的会话字段，全部为廉价标量，
- * 不含可变 Book / TextChapter / List / Map，滚动高频路径也不会深拷贝章节。
- *
- * 刻意不含 `isReadingAloud` / `isLoading`：前者真实来源是 `BaseReadAloudService.isRun`
- * （独立服务，ReadBook 变更不会触发其重发），后者只有 `msg`/`loadingChapters` 间接信号；
- * 塞进来会得到静默陈旧字段。需要时应让其来源方参与发布，另行引入。
- */
-data class LegacyReaderSnapshot(
-    val bookUrl: String? = null,
-    val bookName: String? = null,
-    val chapterIndex: Int = 0,
-    val chapterPos: Int = 0,
-    val chapterCount: Int = 0,
-    val simulatedChapterCount: Int = 0,
-    val isLocalBook: Boolean = true,
-)
-
 @Suppress("MemberVisibilityCanBePrivate")
 object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     var book: Book? = null
-        private set
     var callBack: CallBack? = null
-
-    /**
-     * 渲染回调槽位（Track B2）：由 UI 层渲染控制器实现，承接指令式渲染协议。
-     * 与状态槽位 [callBack] 分离，使指令式渲染不再穿过 ViewModel。
-     */
-    var renderCallBack: ReaderRenderCallback? = null
     var inBookshelf = false
     var chapterSize = 0
     var simulatedChapterSize = 0
-    // 主线程写（翻页/换章/进度跳转），IO 线程读——layoutLoadedChapter 在
-    // Dispatchers.IO 上用它们判断当前页是否已排版（见 when(chapter.index - durChapterIndex)
-    // 与 page.containPos(durChapterPos)）。没有 @Volatile 时 IO 侧可能读到陈旧值，
-    // 表现为「排版完了但没刷新到当前页」。
-    @Volatile
     var durChapterIndex = 0
-        private set
-
-    @Volatile
     var durChapterPos = 0
-        private set
     var isLocalBook = true
     var chapterChanged = false
-    @Volatile
     var prevTextChapter: TextChapter? = null
-    @Volatile
     var curTextChapter: TextChapter? = null
-    @Volatile
     var nextTextChapter: TextChapter? = null
     var bookSource: BookSource? = null
     var msg: String? = null
@@ -148,11 +88,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private var lastReadLength: Long = 0
     private val loadingChapters = arrayListOf<Int>()
     private val readRecord = ReadRecord()
-    private val chapterLayoutScheduler = LatestChapterTaskScheduler<ChapterLayoutTaskKey>(this) {
-            _, error ->
-        AppLog.put("ChapterProvider ERROR", error)
-        appCtx.toastOnUi("ChapterProvider ERROR:\n${error.stackTraceStr}")
-    }
+    private val chapterLoadingJobs = ConcurrentHashMap<Int, Coroutine<*>>()
     private val translationObserverJobs = ConcurrentHashMap<Int, Job>()
     private val prevChapterLoadingLock = Mutex()
     private val curChapterLoadingLock = Mutex()
@@ -183,76 +119,13 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private var autoSaveJob: Job? = null
 
     private var currentActiveSession: ReadRecordSession? = null
-
-    private val wholeBookPageCoordinator = WholeBookPageCoordinator(
-        scope = this,
-        calibrationStore = LocalPageEstimateCalibrationStore,
-        exactPageCountStore = RoomExactChapterPageCountStore,
-        metrics = PageEstimateMetrics { metric ->
-            LocalPageEstimateMetrics.record(metric)
-            AppLog.putDebug("PageEstimate $metric")
-        },
-    )
     //占位
     private var currentReadLength: Long = 10L
     private const val AUTO_SAVE_INTERVAL = 120 * 1000L
 
     private const val MIN_READ_DURATION = 10 * 1000L
 
-    // region 会话所有权：外部只能通过下列语义化命令改写会话字段（book/durChapterIndex/durChapterPos
-    // 已 private set）。判定用意图化谓词替代裸实体比较，避免调用方直接持有可变 Book。
-
-    private val _snapshot = MutableStateFlow(LegacyReaderSnapshot())
-
-    /** 权威会话快照。每个受控 mutator 在一次原子状态转移完成后 [publishSnapshot]。 */
-    val snapshot: StateFlow<LegacyReaderSnapshot> = _snapshot.asStateFlow()
-
-    private fun buildSnapshot() = LegacyReaderSnapshot(
-        bookUrl = book?.bookUrl,
-        bookName = book?.name,
-        chapterIndex = durChapterIndex,
-        chapterPos = durChapterPos,
-        chapterCount = chapterSize,
-        simulatedChapterCount = simulatedChapterSize,
-        isLocalBook = isLocalBook,
-    )
-
-    /**
-     * 在一次原子状态转移**完成后**调用（而非每次单字段赋值后），只发一次、不暴露中间态。
-     * 过发无害（StateFlow 对相等值去重），漏发才会导致快照陈旧。
-     */
-    private fun publishSnapshot() {
-        _snapshot.value = buildSnapshot()
-    }
-
-    /** 当前会话是否正指向该 URL 的书。 */
-    fun isCurrentBook(bookUrl: String): Boolean = book?.bookUrl == bookUrl
-
-    /** 当前会话是否正指向与 [other] 同名同作者的书。 */
-    fun isCurrentBook(other: Book): Boolean = book?.isSameNameAuthor(other) == true
-
-    /** 用同一本书的新实例替换当前会话持有的 Book（仅替换引用，不重置章节/进度）。 */
-    fun replaceCurrentBook(book: Book) {
-        this.book = book
-        publishSnapshot()
-    }
-
-    /** 清空当前会话持有的 Book（仅置空引用，不动章节/进度状态）。 */
-    fun clearCurrentBook() {
-        book = null
-        publishSnapshot()
-    }
-
-    /** 更新当前章节内的阅读位置。 */
-    fun updateReadingPosition(position: Int) {
-        durChapterPos = position
-        publishSnapshot()
-    }
-
-    // endregion
-
     fun resetData(book: Book) {
-        wholeBookPageCoordinator.clear()
         ReadBook.book = book
         readRecord.bookName = book.name
         readRecord.bookAuthor = book.author
@@ -268,20 +141,18 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         durChapterPos = book.durChapterPos
         isLocalBook = book.isLocal
         clearTextChapter()
-        renderCallBack?.upContent()
+        callBack?.upContent()
         callBack?.upMenuView()
-        renderCallBack?.upPageAnim()
+        callBack?.upPageAnim()
         upWebBook(book)
         lastBookProgress = null
         webBookProgress = null
         TextFile.clear()
-        requestWholeBookPageEstimate()
         synchronized(this) {
             loadingChapters.clear()
             downloadedChapters.clear()
             downloadFailChapters.clear()
         }
-        publishSnapshot()
     }
 
     fun upData(book: Book) {
@@ -297,8 +168,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             durChapterPos = book.durChapterPos
             clearTextChapter()
         }
-        // 还在排版中的当前章不能丢: 丢了会重新加载一遍, 反而多闪一次占位页
-        if (curTextChapter?.isCompleted == false && curTextChapter?.isLayoutRunning != true) {
+        if (curTextChapter?.isCompleted == false) {
             curTextChapter = null
         }
         if (nextTextChapter?.isCompleted == false) {
@@ -314,230 +184,6 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             downloadedChapters.clear()
             downloadFailChapters.clear()
         }
-        requestWholeBookPageEstimate()
-        publishSnapshot()
-    }
-
-    fun requestWholeBookPageEstimate() {
-        val book = book ?: return
-        if (!FullBookPaginator.isNeeded()) {
-            FullBookPaginator.stop()
-            wholeBookPageCoordinator.clear()
-            return
-        }
-        if (book.isImage || book.isPdf) {
-            FullBookPaginator.stop()
-            wholeBookPageCoordinator.clear()
-            return
-        }
-        val contentWidth = ChapterProvider.visibleWidth
-        val contentHeight = ChapterProvider.visibleHeight
-        if (contentWidth <= 0 || contentHeight <= 0) return
-        val processor = contentProcessor ?: ContentProcessor.get(book)
-
-        val config = PageEstimateConfig(
-            readerType = pageAnim(),
-            textSizePx = ChapterProvider.contentPaint.textSize,
-            textHeightPx = ChapterProvider.contentPaintTextHeight,
-            lineSpacingPx = ChapterProvider.contentPaintTextHeight *
-                (ChapterProvider.lineSpacingExtra - 1f),
-            paragraphSpacingPx = ChapterProvider.contentPaintTextHeight *
-                ChapterProvider.paragraphSpacing / 10f,
-            titleTextSizePx = ChapterProvider.titlePaint.textSize,
-            titleTextHeightPx = ChapterProvider.titlePaintTextHeight,
-            titleLineSpacingPx = ChapterProvider.titlePaintTextHeight *
-                (ChapterProvider.titleLineSpacingExtra - 1f),
-            titleTopSpacingPx = ChapterProvider.titleTopSpacing.toFloat(),
-            titleBottomSpacingPx = ChapterProvider.titleBottomSpacing.toFloat(),
-            endPaddingPx = 20.dpToPx().toFloat(),
-            contentWidthPx = contentWidth,
-            contentHeightPx = contentHeight,
-            fontKey = ReadBookConfig.textFont,
-            titleFontKey = ReadBookConfig.titleFont,
-            letterSpacing = ReadBookConfig.letterSpacing,
-            paragraphIndent = ReadBookConfig.paragraphIndent,
-            titleMode = ReadBookConfig.titleMode,
-            doublePage = ChapterProvider.doublePage,
-            useZhLayout = ReadBookConfig.useZhLayout,
-            textFullJustify = ReadBookConfig.textFullJustify,
-            contentKey = buildString {
-                append(book.config.useReplaceRule)
-                append('|').append(book.config.delTag)
-                append('|').append(book.config.translationMode)
-                append('|').append(AppConfig.chineseConverterType)
-                append('|').append(AppConfig.replaceEnableDefault)
-                append('|').append(processor.getTitleReplaceRules())
-                append('|').append(processor.getContentReplaceRules())
-            },
-        )
-        val bookUrl = book.bookUrl
-        val showChapterTitle = ReadBookConfig.titleMode != 2
-        val wholeBookAverageChapterLength = book.wordCount.toContentLength()
-            ?.div(chapterSize.coerceAtLeast(1))
-        val layoutGeneration = wholeBookPageCoordinator.requestEstimate(
-            config = config,
-            bookId = bookUrl,
-            fallbackContentLength = wholeBookAverageChapterLength,
-        ) {
-            val chapters = appDb.bookChapterDao.getChapterList(bookUrl)
-            val bytesPerChar = chapters.bytesPerChar()
-            chapters.map { chapter ->
-                val cachedContent = if (book.isLocalTxt) {
-                    null
-                } else {
-                    BookHelp.getCachedContentInfo(book, chapter)
-                }
-                ChapterLengthInfo(
-                    chapterIndex = chapter.index,
-                    chapterId = chapter.url,
-                    titleLength = chapter.title.length,
-                    includeTitle = showChapterTitle || chapter.isVolume,
-                    contentLength = if (chapter.isVolume) {
-                        0
-                    } else {
-                        chapter.wordCount.toContentLength()
-                            ?: cachedContent?.contentLength
-                            ?: chapter.charCountFromOffset(bytesPerChar)
-                    },
-                    contentHash = if (book.isLocalTxt) {
-                        ChapterContentHasher.fromLocalOffsets(chapter.start, chapter.end)
-                    } else {
-                        cachedContent?.let {
-                            ChapterContentHasher.fromLengthAndPrefix(it.contentLength, it.prefix)
-                        }
-                    },
-                )
-            }
-        }
-        FullBookPaginator.startIfNeeded(layoutGeneration)
-    }
-
-    fun updateWholeBookPageDemand() {
-        if (!FullBookPaginator.isNeeded()) {
-            FullBookPaginator.stop()
-            wholeBookPageCoordinator.clear()
-            return
-        }
-        if (wholeBookPageCoordinator.hasEstimate()) {
-            FullBookPaginator.startIfNeeded(wholeBookPageCoordinator.generation)
-        } else {
-            requestWholeBookPageEstimate()
-        }
-    }
-
-    fun getWholeBookPageState(chapterIndex: Int, localPageIndex: Int): WholeBookPageState? =
-        wholeBookPageCoordinator.getState(chapterIndex, localPageIndex)
-
-    /** Silently paginates uncached local-book chapters and feeds the whole-book coordinator. */
-    suspend fun paginateLocalBookPages(layoutGeneration: Long) {
-        val book = book?.takeIf { it.isLocal && !it.isImage && !it.isPdf } ?: return
-        if (!wholeBookPageCoordinator.awaitInitialized(layoutGeneration)) return
-        val chapters = withContext(IO) { appDb.bookChapterDao.getChapterList(book.bookUrl) }
-        val processor = ContentProcessor.get(book)
-        val useReplaceRule = book.getUseReplaceRule(AppConfig.replaceEnableDefault)
-        for (chapter in chapters) {
-            ensureActive()
-            if (wholeBookPageCoordinator.isChapterExact(chapter.index, layoutGeneration)) continue
-            val content = withContext(IO) { BookHelp.getContent(book, chapter) } ?: continue
-            val displayTitle = chapter.getDisplayTitle(
-                processor.getTitleReplaceRules(),
-                useReplaceRule,
-                chineseConverterType = AppConfig.chineseConverterType,
-            )
-            val processed = processor.getContent(book, chapter, content, includeTitle = false)
-            wholeBookPageCoordinator.updateChapterContent(
-                chapterIndex = chapter.index,
-                actualLength = processed.textList
-                    .sumOf { it.length.toLong() }
-                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                    .toInt(),
-                contentHash = if (book.isLocalTxt) {
-                    ChapterContentHasher.fromLocalOffsets(chapter.start, chapter.end)
-                } else {
-                    ChapterContentHasher.fromContent(content)
-                },
-                layoutGeneration = layoutGeneration,
-            )
-            val textChapter = ChapterProvider.getTextChapterAsync(
-                this, book, bookSource, chapter, displayTitle, processed, chapters.size,
-            )
-            try {
-                var pageCount = 0
-                withTimeout(30_000L) {
-                    for (page in textChapter.layoutChannel) {
-                        ensureActive()
-                        pageCount++
-                    }
-                }
-                wholeBookPageCoordinator.correctChapter(
-                    chapterIndex = chapter.index,
-                    realPageCount = pageCount.coerceAtLeast(1),
-                    layoutGeneration = layoutGeneration,
-                )
-            } finally {
-                textChapter.cancelLayout()
-            }
-        }
-    }
-
-    private fun String?.toContentLength(): Int? {
-        val value = this?.replace(",", "")?.trim() ?: return null
-        val match = Regex("""(\d+(?:\.\d+)?)\s*([万千百]?)""").find(value) ?: return null
-        val multiplier = when (match.groupValues[2]) {
-            "万" -> 10_000f
-            "千" -> 1_000f
-            "百" -> 100f
-            else -> 1f
-        }
-        return (match.groupValues[1].toFloatOrNull()?.times(multiplier))
-            ?.toInt()
-            ?.takeIf { it > 0 }
-    }
-
-    private fun BookChapter.offsetContentLength(): Long? {
-        val startOffset = start ?: return null
-        val endOffset = end ?: return null
-        return (endOffset - startOffset).takeIf { it > 0 }
-    }
-
-    /**
-     * 本地 TXT 的 start/end 是**字节**偏移（TextFile 全程按 ByteArray 切分），
-     * 而 wordCount 和缓存正文长度都是**字符**数，混用会让中文章节虚高 2~3 倍。
-     * 用两者都已知的章节现算字节/字符比，比猜字符集靠谱。
-     */
-    private fun List<BookChapter>.bytesPerChar(): Float? {
-        var bytes = 0L
-        var chars = 0L
-        forEach { chapter ->
-            val byteLength = chapter.offsetContentLength() ?: return@forEach
-            val charLength = chapter.wordCount.toContentLength() ?: return@forEach
-            bytes += byteLength
-            chars += charLength
-        }
-        if (chars <= 0L) return null
-        return (bytes.toFloat() / chars).takeIf { it.isFinite() && it >= 1f }
-    }
-
-    /**
-     * 比值测不出来时返回 null —— 交给协调器的「已知章节长度中位数」兜底，
-     * 好过按字符集拍一个常数进去。
-     */
-    private fun BookChapter.charCountFromOffset(bytesPerChar: Float?): Int? {
-        val byteLength = offsetContentLength() ?: return null
-        val ratio = bytesPerChar ?: return null
-        return (byteLength / ratio)
-            .toLong()
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
-            .takeIf { it > 0 }
-    }
-
-    private fun correctWholeBookPageCount(textChapter: TextChapter) {
-        wholeBookPageCoordinator.correctChapter(
-            chapterIndex = textChapter.chapter.index,
-            realPageCount = textChapter.pageSize,
-            layoutGeneration = textChapter.pageEstimateGeneration,
-        )
     }
 
     fun upWebBook(book: Book) {
@@ -567,16 +213,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
     fun upReadBookConfig(book: Book) {
         val oldIndex = ReadBookConfig.styleSelect
-        ReadSessionState.isComic = book.isImage
+        ReadBookConfig.isComic = book.isImage
         if (oldIndex != ReadBookConfig.styleSelect) {
-            ReadConfigUpdateBus.post(
-                setOf(
-                    ConfigUpdateAction.UpdateBackground,
-                    ConfigUpdateAction.UpdateStyle,
-                    ConfigUpdateAction.ReloadContent,
-                    ConfigUpdateAction.RebuildWholeBookPageIndex,
-                )
-            )
+            postEvent(EventBus.UP_CONFIG, arrayListOf(1, 2, 5))
             if (ReadConfig.readBarStyleFollowPage) {
                 postEvent(EventBus.UPDATE_READ_ACTION_BAR, true)
             }
@@ -590,10 +229,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         ) {
             durChapterIndex = progress.durChapterIndex
             durChapterPos = progress.durChapterPos
-            publishSnapshot()
             saveRead()
             clearTextChapter()
-            renderCallBack?.upContent()
+            callBack?.upContent()
             loadContent(resetPageOffset = true)
         }
     }
@@ -816,9 +454,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     fun upMsg(msg: String?) {
         if (ReadBook.msg != msg) {
             ReadBook.msg = msg
-            renderCallBack?.upContent()
-            // msg 参与 syncFromReadBook；渲染已下沉后靠快照驱动 VM 状态刷新
-            publishSnapshot()
+            callBack?.upContent()
         }
     }
 
@@ -830,10 +466,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 hasNextPage = true
                 it.getPage(durPageIndex)?.removePageAloudSpan()
                 durChapterPos = nextPagePos
-                renderCallBack?.cancelSelect()
-                renderCallBack?.upContent()
+                callBack?.cancelSelect()
+                callBack?.upContent()
                 saveRead(true)
-                publishSnapshot()
             }
         }
         return hasNextPage
@@ -846,9 +481,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             if (prevPagePos >= 0) {
                 hasPrevPage = true
                 durChapterPos = prevPagePos
-                renderCallBack?.upContent()
+                callBack?.upContent()
                 saveRead(true)
-                publishSnapshot()
             }
         }
         return hasPrevPage
@@ -864,18 +498,17 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             nextTextChapter = null
             if (curTextChapter == null) {
                 AppLog.putDebug("moveToNextChapter-章节未加载,开始加载")
-                if (upContentInPlace) renderCallBack?.upContent()
+                if (upContentInPlace) callBack?.upContent()
                 loadContent(durChapterIndex, upContent, resetPageOffset = false)
             } else if (upContent && upContentInPlace) {
                 AppLog.putDebug("moveToNextChapter-章节已加载,刷新视图")
-                renderCallBack?.upContent()
+                callBack?.upContent()
             }
             loadContent(durChapterIndex.plus(1), upContent, false)
             saveRead()
             callBack?.upMenuView()
             AppLog.putDebug("moveToNextChapter-curPageChanged()")
             curPageChanged()
-            publishSnapshot()
             return true
         } else {
             AppLog.putDebug("跳转下一章失败,没有下一章")
@@ -896,18 +529,17 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             nextTextChapter = null
             if (curTextChapter == null) {
                 AppLog.putDebug("moveToNextChapter-章节未加载,开始加载")
-                if (upContentInPlace) renderCallBack?.upContentAwait()
+                if (upContentInPlace) callBack?.upContentAwait()
                 loadContentAwait(durChapterIndex, upContent, resetPageOffset = false)
             } else if (upContent && upContentInPlace) {
                 AppLog.putDebug("moveToNextChapter-章节已加载,刷新视图")
-                renderCallBack?.upContentAwait()
+                callBack?.upContentAwait()
             }
             loadContent(durChapterIndex.plus(1), upContent, false)
             saveRead()
             callBack?.upMenuView()
             AppLog.putDebug("moveToNextChapter-curPageChanged()")
             curPageChanged()
-            publishSnapshot()
             return true
         } else {
             AppLog.putDebug("跳转下一章失败,没有下一章")
@@ -928,16 +560,15 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             curTextChapter = prevTextChapter
             prevTextChapter = null
             if (curTextChapter == null) {
-                if (upContentInPlace) renderCallBack?.upContent()
+                if (upContentInPlace) callBack?.upContent()
                 loadContent(durChapterIndex, upContent, resetPageOffset = false)
             } else if (upContent && upContentInPlace) {
-                renderCallBack?.upContent()
+                callBack?.upContent()
             }
             loadContent(durChapterIndex.minus(1), upContent, false)
             saveRead()
             callBack?.upMenuView()
             curPageChanged()
-            publishSnapshot()
             return true
         } else {
             return false
@@ -946,12 +577,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
     fun skipToPage(index: Int, success: (() -> Unit)? = null) {
         durChapterPos = curTextChapter?.getReadLength(index) ?: index
-        renderCallBack?.upContent {
+        callBack?.upContent {
             success?.invoke()
         }
         curPageChanged()
         saveRead(true)
-        publishSnapshot()
     }
 
     fun setPageIndex(index: Int) {
@@ -959,7 +589,6 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         durChapterPos = curTextChapter?.getReadLength(index) ?: index
         saveRead(true)
         curPageChanged(true)
-        publishSnapshot()
     }
 
     fun recycleRecorders(beforeIndex: Int, afterIndex: Int) {
@@ -985,10 +614,9 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     ) {
         if (index < chapterSize) {
             clearTextChapter()
-            if (upContent) renderCallBack?.upContent()
+            if (upContent) callBack?.upContent()
             durChapterIndex = index
             ReadBook.durChapterPos = durChapterPos
-            publishSnapshot()
             saveRead()
             loadContent(resetPageOffset = true) {
                 success?.invoke()
@@ -1003,7 +631,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         pageChanged: Boolean = false,
         preserveReadAloudPosition: Boolean = false,
     ) {
-        renderCallBack?.pageChanged()
+        callBack?.pageChanged()
         curTextChapter?.let {
             if (BaseReadAloudService.isRun && it.isCompleted) {
                 if (shouldRestartReadAloudAfterContentLoad(
@@ -1040,9 +668,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     fun syncReadAloudPage(chapterIndex: Int, chapterPos: Int) {
         if (durChapterIndex != chapterIndex || durChapterPos == chapterPos) return
         durChapterPos = chapterPos
-        renderCallBack?.upContent(resetPageOffset = false)
+        callBack?.upContent(resetPageOffset = false)
         saveRead(pageChanged = true)
-        publishSnapshot()
     }
 
     /**
@@ -1076,36 +703,6 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             return null
         }
         return chapter
-    }
-
-    /**
-     * 导航到阅读页时提前加载, 让加载与导航动画/组合并行.
-     * 阅读页真正初始化时若章节已排版完成, 首帧直接显示正文, 不再闪占位页.
-     * 任何一个前提不满足就直接返回, 由阅读页按原有流程加载.
-     */
-    fun prefetchForOpen(bookUrl: String) {
-        if (callBack != null) return
-        if (BaseReadAloudService.isRun) return
-        if (ChapterProvider.visibleWidth <= 0 || ChapterProvider.visibleHeight <= 0) return
-        if (book?.bookUrl == bookUrl && curTextChapter?.isCompleted == true) return
-        ioScope.launch {
-            val book = appDb.bookDao.getBook(bookUrl) ?: return@launch
-            // 需要联网补目录、本地文件缺失或已改动的, 都交给阅读页的完整初始化流程
-            if (!book.isLocal && book.tocUrl.isEmpty()) return@launch
-            if (book.isLocal) {
-                if (book.isLocalModified()) return@launch
-                val readable = runCatching {
-                    LocalBook.getBookInputStream(book).close()
-                }.isSuccess
-                if (!readable) return@launch
-            }
-            if (appDb.bookChapterDao.getChapterCount(bookUrl) == 0) return@launch
-            if (callBack != null) return@launch
-            resetData(book)
-            // 不能走 loadContent: Coroutine.async 会先派发到主线程,
-            // 而导航动画和阅读页组合正把主线程占满, 预加载会排到几百毫秒之后.
-            loadContentAwait(durChapterIndex, resetPageOffset = true)
-        }
     }
 
     /**
@@ -1151,8 +748,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 success?.invoke()
             }
         } else {
-            renderCallBack?.upContent()
-            publishSnapshot()
+            callBack?.upContent()
         }
         val nextChapter = nextTextChapter
         if (nextChapter == null || !nextChapter.isLayoutSizeMatch()) {
@@ -1342,31 +938,20 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         translationObserverJobs[chapterIndex]?.cancel()
 
         val job = launch {
-            try {
-                taskFlow.takeWhile { state ->
-                    when (state.status) {
-                        TranslationChapterStatus.Translating,
-                        TranslationChapterStatus.Thinking -> {
-                            state.mixedContent?.let { mixed ->
-                                contentLoadFinish(
-                                    book,
-                                    chapter,
-                                    mixed,
-                                    upContent = true,
-                                    resetPageOffset = false,
-                                )
-                            }
+            taskFlow.collect { state ->
+                when (state.status) {
+                    TranslationChapterStatus.Translating -> {
+                        state.mixedContent?.let { mixed ->
+                            contentLoadFinish(book, chapter, mixed, upContent = true, resetPageOffset = false)
                         }
-                        else -> Unit
                     }
-                    state.status == TranslationChapterStatus.Translating ||
-                        state.status == TranslationChapterStatus.Thinking
-                }.collect {}
-            } finally {
-                coroutineContext[Job]?.let { job ->
-                    translationObserverJobs.remove(chapterIndex, job)
+                    else -> {
+                        // no-op
+                    }
                 }
             }
+            // Clean up when coroutine finishes
+            translationObserverJobs.remove(chapterIndex)
         }
         translationObserverJobs[chapterIndex] = job
     }
@@ -1401,140 +986,82 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         if (canceled || chapter.index !in durChapterIndex - 1..durChapterIndex + 1) {
             return
         }
-        chapterLayoutScheduler.submit(chapter.taskKey()) {
-            layoutLoadedChapter(
-                book = book,
-                chapter = chapter,
-                content = content,
-                upContent = upContent,
-                resetPageOffset = resetPageOffset,
-                preserveReadAloudPosition = preserveReadAloudPosition,
+        chapterLoadingJobs[chapter.index]?.cancel()
+        val job = Coroutine.async(this, start = CoroutineStart.LAZY) {
+            val contentProcessor = ContentProcessor.get(book.name, book.origin)
+            val displayTitle = chapter.getDisplayTitle(
+                contentProcessor.getTitleReplaceRules(),
+                book.getUseReplaceRule()
             )
-            withContext(Main) {
-                success?.invoke()
-            }
-        }
-    }
-
-    private suspend fun CoroutineScope.layoutLoadedChapter(
-        book: Book,
-        chapter: BookChapter,
-        content: String,
-        upContent: Boolean,
-        resetPageOffset: Boolean,
-        preserveReadAloudPosition: Boolean,
-    ) {
-        if (!isCurrentLocalChapter(chapter)) return
-        val pageEstimateGeneration = wholeBookPageCoordinator.generation
-        val contentProcessor = ContentProcessor.get(book.name, book.origin)
-        val displayTitle = chapter.getDisplayTitle(
-            contentProcessor.getTitleReplaceRules(),
-            book.getUseReplaceRule(AppConfig.replaceEnableDefault),
-            chineseConverterType = AppConfig.chineseConverterType,
-        )
-        val contents = contentProcessor
-            .getContent(book, chapter, content, includeTitle = false)
-        ensureActive()
-        wholeBookPageCoordinator.updateChapterContent(
-            chapterIndex = chapter.index,
-            actualLength = contents.textList
-                .sumOf { it.length.toLong() }
-                .coerceAtMost(Int.MAX_VALUE.toLong())
-                .toInt(),
-            contentHash = if (book.isLocalTxt) {
-                ChapterContentHasher.fromLocalOffsets(chapter.start, chapter.end)
-            } else {
-                ChapterContentHasher.fromContent(content)
-            },
-            layoutGeneration = pageEstimateGeneration,
-        )
-        val textChapter = ChapterProvider.getTextChapterAsync(
-            this, book, bookSource, chapter, displayTitle, contents, simulatedChapterSize
-        ).apply {
-            this.pageEstimateGeneration = pageEstimateGeneration
-        }
-        if (!isCurrentLocalChapter(chapter)) {
-            textChapter.cancelLayout()
-            return
-        }
-        when (val offset = chapter.index - durChapterIndex) {
-            0 -> curChapterLoadingLock.withLock {
-                publishTextChapter(textChapter) {
-                    curTextChapter?.cancelLayout()
-                    curTextChapter = textChapter
-                }
-                callBack?.upMenuView()
-                var available = false
-                val layoutCompleted = collectLayoutPages(textChapter) { page ->
-                    val index = page.index
-                    if (!available && page.containPos(durChapterPos)) {
-                        if (upContent) {
-                            renderCallBack?.upContent(offset, resetPageOffset)
-                        }
-                        available = true
+            val contents = contentProcessor
+                .getContent(book, chapter, content, includeTitle = false)
+            ensureActive()
+            val textChapter = ChapterProvider.getTextChapterAsync(
+                this, book, chapter, displayTitle, contents, simulatedChapterSize
+            )
+            when (val offset = chapter.index - durChapterIndex) {
+                0 -> curChapterLoadingLock.withLock {
+                    withContext(Main) {
+                        ensureActive()
+                        curTextChapter = textChapter
                     }
-                    if (upContent && isScroll) {
-                        if (max(index - 3, 0) < durPageIndex) {
-                            renderCallBack?.upContent(offset, false)
+                    callBack?.upMenuView()
+                    var available = false
+                    collectLayoutPages(textChapter) { page ->
+                        val index = page.index
+                        if (!available && page.containPos(durChapterPos)) {
+                            if (upContent) {
+                                callBack?.upContent(offset, resetPageOffset)
+                            }
+                            available = true
                         }
+                        if (upContent && isScroll) {
+                            if (max(index - 3, 0) < durPageIndex) {
+                                callBack?.upContent(offset, false)
+                            }
+                        }
+                        callBack?.onLayoutPageCompleted(index, page)
                     }
-                    renderCallBack?.onLayoutPageCompleted(index, page)
+                    if (upContent) callBack?.upContent(offset, !available && resetPageOffset)
+                    curPageChanged(
+                        preserveReadAloudPosition = preserveReadAloudPosition,
+                    )
+                    callBack?.contentLoadFinish()
                 }
-                if (layoutCompleted) correctWholeBookPageCount(textChapter)
-                if (upContent) renderCallBack?.upContent(offset, !available && resetPageOffset)
-                curPageChanged(
-                    preserveReadAloudPosition = preserveReadAloudPosition,
-                )
-                renderCallBack?.contentLoadFinish()
-                // 布局全部完成后发一次：seekMax 依赖 curTextChapter.pages.size，
-                // 渲染下沉后靠快照驱动 VM 的进度/章节状态刷新
-                publishSnapshot()
+
+                -1 -> prevChapterLoadingLock.withLock {
+                    withContext(Main) {
+                        ensureActive()
+                        prevTextChapter = textChapter
+                    }
+                    collectLayoutPages(textChapter) {}
+                    if (upContent) callBack?.upContent(offset, resetPageOffset)
+                }
+
+                1 -> nextChapterLoadingLock.withLock {
+                    withContext(Main) {
+                        ensureActive()
+                        nextTextChapter = textChapter
+                    }
+                    collectLayoutPages(textChapter) { page ->
+                        if (page.index > 1) return@collectLayoutPages
+                        if (upContent) callBack?.upContent(offset, resetPageOffset)
+                    }
+                }
             }
 
-            -1 -> prevChapterLoadingLock.withLock {
-                publishTextChapter(textChapter) {
-                    prevTextChapter?.cancelLayout()
-                    prevTextChapter = textChapter
-                }
-                if (collectLayoutPages(textChapter) {}) {
-                    correctWholeBookPageCount(textChapter)
-                }
-                if (upContent) renderCallBack?.upContent(offset, resetPageOffset)
+            return@async
+        }.onError {
+            if (it is CancellationException) {
+                return@onError
             }
-
-            1 -> nextChapterLoadingLock.withLock {
-                publishTextChapter(textChapter) {
-                    nextTextChapter?.cancelLayout()
-                    nextTextChapter = textChapter
-                }
-                val layoutCompleted = collectLayoutPages(textChapter) { page ->
-                    if (page.index > 1) return@collectLayoutPages
-                    if (upContent) renderCallBack?.upContent(offset, resetPageOffset)
-                }
-                if (layoutCompleted) correctWholeBookPageCount(textChapter)
-            }
-
-            else -> textChapter.cancelLayout()
+            AppLog.put("ChapterProvider ERROR", it)
+            appCtx.toastOnUi("ChapterProvider ERROR:\n${it.stackTraceStr}")
+        }.onSuccess {
+            success?.invoke()
         }
-    }
-
-    /**
-     * 发布排版好的章节.
-     * 阅读页正在显示时切到主线程赋值, 保持原有的线程约束, 不与正在进行的帧交错;
-     * 阅读页还没显示时(导航期间的预加载)直接赋值: 此时主线程正被导航动画和
-     * 阅读页组合占满, 等一次主线程派发要几百毫秒, 预加载就白做了.
-     * 三个章节字段都是 @Volatile, 直接赋值对随后显示的阅读页可见.
-     */
-    private suspend fun publishTextChapter(textChapter: TextChapter, assign: () -> Unit) {
-        if (!isUiActive) {
-            currentCoroutineContext().ensureActive()
-            assign()
-        } else {
-            withContext(Main) {
-                currentCoroutineContext().ensureActive()
-                assign()
-            }
-        }
+        chapterLoadingJobs[chapter.index] = job
+        job.start()
     }
 
     /**
@@ -1544,18 +1071,16 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private suspend fun collectLayoutPages(
         textChapter: TextChapter,
         onPage: (TextPage) -> Unit,
-    ): Boolean {
-        return try {
+    ) {
+        try {
             withTimeout(30_000L) {
                 for (page in textChapter.layoutChannel) {
                     ensureActive()
                     onPage(page)
                 }
             }
-            true
         } catch (_: TimeoutCancellationException) {
             AppLog.put("Layout channel timeout for chapter ${textChapter.chapter.index}")
-            false
         }
     }
 
@@ -1570,16 +1095,74 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         if (chapter.index !in durChapterIndex - 1..durChapterIndex + 1) {
             return
         }
-        chapterLayoutScheduler.submit(chapter.taskKey()) {
-            layoutLoadedChapter(
-                book = book,
-                chapter = chapter,
-                content = content,
-                upContent = upContent,
-                resetPageOffset = resetPageOffset,
-                preserveReadAloudPosition = false,
+        kotlin.runCatching {
+            val contentProcessor = ContentProcessor.get(book.name, book.origin)
+            val displayTitle = chapter.getDisplayTitle(
+                contentProcessor.getTitleReplaceRules(),
+                book.getUseReplaceRule()
             )
-        }.await()
+            val contents = contentProcessor
+                .getContent(book, chapter, content, includeTitle = false)
+            val textChapter = ChapterProvider.getTextChapterAsync(
+                this@ReadBook, book, chapter, displayTitle, contents, simulatedChapterSize
+            )
+            when (val offset = chapter.index - durChapterIndex) {
+                0 -> {
+                    curTextChapter?.cancelLayout()
+                    withContext(Main) {
+                        curTextChapter = textChapter
+                    }
+                    callBack?.upMenuView()
+                    var available = false
+                    collectLayoutPages(textChapter) { page ->
+                        val index = page.index
+                        if (!available && page.containPos(durChapterPos)) {
+                            if (upContent) {
+                                callBack?.upContent(offset, resetPageOffset)
+                            }
+                            available = true
+                        }
+                        if (upContent && isScroll) {
+                            if (max(index - 3, 0) < durPageIndex) {
+                                callBack?.upContent(offset, false)
+                            }
+                        }
+                        callBack?.onLayoutPageCompleted(index, page)
+                    }
+                    if (upContent) callBack?.upContent(offset, !available && resetPageOffset)
+                    curPageChanged()
+                    callBack?.contentLoadFinish()
+                }
+
+                -1 -> {
+                    prevTextChapter?.cancelLayout()
+                    withContext(Main) {
+                        prevTextChapter = textChapter
+                    }
+                    collectLayoutPages(textChapter) {}
+                    if (upContent) callBack?.upContent(offset, resetPageOffset)
+                }
+
+                1 -> {
+                    nextTextChapter?.cancelLayout()
+                    withContext(Main) {
+                        nextTextChapter = textChapter
+                    }
+                    collectLayoutPages(textChapter) { page ->
+                        if (page.index > 1) return@collectLayoutPages
+                        if (upContent) callBack?.upContent(offset, resetPageOffset)
+                    }
+                }
+            }
+
+            return
+        }.onFailure {
+            if (it is CancellationException) {
+                return@onFailure
+            }
+            AppLog.put("ChapterProvider ERROR", it)
+            appCtx.toastOnUi("ChapterProvider ERROR:\n${it.stackTraceStr}")
+        }
     }
 
     @Synchronized
@@ -1598,7 +1181,6 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 saveRead()
                 chapterSize = cList.size
                 simulatedChapterSize = book.simulatedTotalChapterNum()
-                publishSnapshot()
                 nextTextChapter ?: loadContent(durChapterIndex + 1)
             }
         }
@@ -1633,8 +1215,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                     appDb.bookChapterDao.getChapter(book.bookUrl, durChapterIndex)?.let {
                         book.durChapterTitle = it.getDisplayTitle(
                             ContentProcessor.get(book.name, book.origin).getTitleReplaceRules(),
-                            book.getUseReplaceRule(AppConfig.replaceEnableDefault),
-                            chineseConverterType = AppConfig.chineseConverterType,
+                            book.getUseReplaceRule()
                         )
                         SourceCallBack.callBackBook(SourceCallBack.SAVE_READ, bookSource, book, it)
                     }
@@ -1688,82 +1269,30 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
     fun onChapterListUpdated(newBook: Book) {
         if (newBook.isSameNameAuthor(book)) {
-            // 本地 TXT 改目录规则后，旧目录中的章节序号已经不再能表示同一段正文。
-            // 在替换目录前保留当前章节的文件偏移，随后在新目录中重新定位，避免目录
-            // 已更新而阅读页仍显示旧 TextChapter 的标题和序号。
-            val currentChapterStart = curTextChapter?.chapter?.start
             book = newBook
             chapterSize = newBook.totalChapterNum
             simulatedChapterSize = newBook.simulatedTotalChapterNum()
-            if (newBook.isLocalTxt && currentChapterStart != null) {
-                val chapters = appDb.bookChapterDao.getChapterList(newBook.bookUrl)
-                val matchedIndex = chapters.indexOfFirst { chapter ->
-                    val start = chapter.start
-                    val end = chapter.end
-                    start != null && end != null && currentChapterStart in start until end
-                }
-                durChapterIndex = if (matchedIndex >= 0) {
-                    matchedIndex
-                } else {
-                    durChapterIndex.coerceIn(0, (simulatedChapterSize - 1).coerceAtLeast(0))
-                }
-                durChapterPos = 0
-                newBook.durChapterIndex = durChapterIndex
-                newBook.durChapterPos = durChapterPos
-            } else if (simulatedChapterSize > 0 && durChapterIndex > simulatedChapterSize - 1) {
+            if (simulatedChapterSize > 0 && durChapterIndex > simulatedChapterSize - 1) {
                 durChapterIndex = simulatedChapterSize - 1
             }
-            clearTextChapter()
-            synchronized(this) {
-                loadingChapters.clear()
-                downloadedChapters.clear()
-                downloadFailChapters.clear()
-            }
-            requestWholeBookPageEstimate()
-            publishSnapshot()
             if (callBack == null) {
-                return
+                clearTextChapter()
             } else {
                 loadContent(true)
             }
         }
     }
 
-    /**
-     * TXT 目录重建不会取消尚在读文件的旧内容任务。旧任务回调时章节索引可能仍然
-     * 合法，但标题和偏移已经属于上一版目录，不能再进入排版或覆盖当前正文。
-     */
-    private fun isCurrentLocalChapter(chapter: BookChapter): Boolean {
-        if (book?.isLocalTxt != true) return true
-        val current =
-            appDb.bookChapterDao.getChapter(chapter.bookUrl, chapter.index) ?: return false
-        return current.url == chapter.url &&
-                current.title == chapter.title &&
-                current.start == chapter.start &&
-                current.end == chapter.end
-    }
-
     private fun clearExpiredChapterLoadingJob(clearAll: Boolean = false) {
-        if (clearAll) {
-            chapterLayoutScheduler.cancelAll()
-        } else {
-            chapterLayoutScheduler.cancelIf { key ->
-                key.chapterIndex !in durChapterIndex - 1..durChapterIndex + 1
+        val iterator = chapterLoadingJobs.iterator()
+        while (iterator.hasNext()) {
+            val (index, job) = iterator.next()
+            if (clearAll || index !in durChapterIndex - 1..durChapterIndex + 1) {
+                job.cancel()
+                iterator.remove()
             }
         }
     }
-
-    private fun BookChapter.taskKey() = ChapterLayoutTaskKey(
-        bookUrl = bookUrl,
-        chapterId = url,
-        chapterIndex = index,
-    )
-
-    private data class ChapterLayoutTaskKey(
-        val bookUrl: String,
-        val chapterId: String,
-        val chapterIndex: Int,
-    )
 
     /**
      * 注册回调
@@ -1771,27 +1300,6 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     fun register(cb: CallBack) {
         callBack?.notifyBookChanged()
         callBack = cb
-    }
-
-
-    /**
-     * 注册渲染回调（UI 层渲染控制器）。视图就绪后立即同步一次当前内容，
-     * 避免在注册前已完成的内容加载导致首帧漏渲染。
-     */
-    fun registerRender(cb: ReaderRenderCallback) {
-        renderCallBack = cb
-        if (curTextChapter != null) {
-            cb.upContent()
-        }
-    }
-
-    /**
-     * 取消注册渲染回调
-     */
-    fun unregisterRender(cb: ReaderRenderCallback) {
-        if (renderCallBack === cb) {
-            renderCallBack = null
-        }
     }
 
     /**
@@ -1815,11 +1323,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }
     }
 
-    /**
-     * 渲染子集回调（Track B）：指令式渲染协议——重绘、分页、动画、选择取消、
-     * 排版进度。**只应由 UI 层的渲染控制器实现**，不得穿过 ViewModel/业务层。
-     */
-    interface ReaderRenderCallback : LayoutProgressListener {
+    interface CallBack : LayoutProgressListener {
+        fun upMenuView()
+
+        fun loadChapterList(book: Book)
+
         fun upContent(
             relativePosition: Int = 0,
             resetPageOffset: Boolean = true,
@@ -1838,24 +1346,11 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
 
         fun upPageAnim(upRecorder: Boolean = false)
 
-        fun cancelSelect()
-    }
-
-    /**
-     * 业务/UI 状态回调子集：菜单刷新、目录加载、换书通知、进度确认。
-     *
-     * Track B2 起本接口已与渲染子集解耦——不再穿过任何指令式渲染方法。
-     * 渲染走独立的 [renderCallBack]（由 UI 层渲染控制器实现），业务状态刷新
-     * 走 [snapshot] → ViewModel 的反应式收集。由 ReadBookViewModel 实现。
-     */
-    interface CallBack {
-        fun upMenuView()
-
-        fun loadChapterList(book: Book)
-
         fun notifyBookChanged()
 
         fun sureNewProgress(progress: BookProgress)
+
+        fun cancelSelect()
     }
 
 }

@@ -7,8 +7,8 @@ import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.ReplaceRule
-import io.legado.app.data.repository.ReplaceRuleRepository
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.ReplaceAnalyzer
 import io.legado.app.help.http.decompressed
@@ -23,10 +23,7 @@ import io.legado.app.utils.readText
 import io.legado.app.utils.splitNotBlank
 import splitties.init.appCtx
 
-class ImportReplaceRuleViewModel(
-    app: Application,
-    private val repository: ReplaceRuleRepository,
-) : BaseViewModel(app) {
+class ImportReplaceRuleViewModel(app: Application) : BaseViewModel(app) {
     var isAddGroup = false
     var groupName: String? = null
     val errorLiveData = MutableLiveData<String>()
@@ -79,7 +76,7 @@ class ImportReplaceRuleViewModel(
                     selectRules.add(rule)
                 }
             }
-            repository.insert(*selectRules.toTypedArray())
+            appDb.replaceRuleDao.insert(*selectRules.toTypedArray())
         }.onFinally {
             finally.invoke()
         }
@@ -133,7 +130,7 @@ class ImportReplaceRuleViewModel(
     private fun comparisonSource() {
         execute {
             allRules.forEach {
-                val rule = repository.findById(it.id)
+                val rule = appDb.replaceRuleDao.findById(it.id)
                 checkRules.add(rule)
                 selectStatus.add(rule == null)
             }

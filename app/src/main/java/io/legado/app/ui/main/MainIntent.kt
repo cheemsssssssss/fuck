@@ -14,16 +14,11 @@ object MainIntent {
     const val EXTRA_BOOK_URL = "bookUrl"
     const val EXTRA_BOOK_ORIGIN = "origin"
     const val EXTRA_BOOK_COVER = "coverPath"
-    const val EXTRA_CHARACTER_ID = "characterId"
-    const val EXTRA_ENTRY_ID = "entryId"
-    const val EXTRA_EVENT_ID = "eventId"
     const val EXTRA_READ_ALOUD = "readAloud"
     const val EXTRA_IN_BOOKSHELF = "inBookshelf"
     const val EXTRA_CHAPTER_CHANGED = "chapterChanged"
     const val EXTRA_EXPLORE_NAME = "exploreName"
     const val EXTRA_SOURCE_URL = "sourceUrl"
-    const val EXTRA_SOURCE_LOGIN_TYPE = "source_login_type"
-    const val EXTRA_SOURCE_LOGIN_KEY = "source_login_key"
     const val EXTRA_EXPLORE_URL = "exploreUrl"
 
     const val EXTRA_RSS_SOURCE_URL = "extra_rss_source_url"
@@ -50,52 +45,6 @@ object MainIntent {
             putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_MAIN)
         }
     }
-
-    fun createSourceLoginIntent(
-        context: Context,
-        type: io.legado.app.ui.login.SourceLoginType,
-        sourceKey: String? = null,
-        bookUrl: String? = null,
-    ): Intent = createLauncherIntent(context).apply {
-        putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_SOURCE_LOGIN)
-        putExtra(EXTRA_SOURCE_LOGIN_TYPE, type.name)
-        putExtra(EXTRA_SOURCE_LOGIN_KEY, sourceKey)
-        putExtra(EXTRA_BOOK_URL, bookUrl)
-    }
-
-    fun createBookSourceManageIntent(context: Context): Intent =
-        createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_SOURCE_MANAGE)
-        }
-
-    fun createBookSourceEditIntent(context: Context, sourceUrl: String? = null): Intent =
-        createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_SOURCE_EDIT)
-            putExtra(EXTRA_SOURCE_URL, sourceUrl)
-        }
-
-    fun createRssSourceManageIntent(context: Context): Intent =
-        createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_RSS_SOURCE_MANAGE)
-        }
-
-    fun createRssSourceEditIntent(context: Context, sourceUrl: String? = null): Intent =
-        createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_RSS_SOURCE_EDIT)
-            putExtra(EXTRA_SOURCE_URL, sourceUrl)
-        }
-
-    fun createBookSourceDebugIntent(context: Context, sourceUrl: String?): Intent =
-        createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_SOURCE_DEBUG)
-            putExtra(EXTRA_SOURCE_URL, sourceUrl)
-        }
-
-    fun createRssSourceDebugIntent(context: Context, sourceUrl: String?): Intent =
-        createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_RSS_SOURCE_DEBUG)
-            putExtra(EXTRA_SOURCE_URL, sourceUrl)
-        }
 
     fun createIntent(context: Context, configTag: String? = null): Intent {
         return createLauncherIntent(context).apply {
@@ -199,82 +148,6 @@ object MainIntent {
             putExtra(EXTRA_BOOK_URL, bookUrl)
             putExtra(EXTRA_BOOK_ORIGIN, origin)
             putExtra(EXTRA_BOOK_COVER, coverPath)
-        }
-    }
-
-    fun createBookCharacterDetailIntent(
-        context: Context,
-        bookUrl: String,
-        characterId: String? = null,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_CHARACTER_DETAIL)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-            putExtra(EXTRA_CHARACTER_ID, characterId)
-        }
-    }
-
-    fun createBookCharacterNetworkIntent(
-        context: Context,
-        bookUrl: String,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_CHARACTER_NETWORK)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-        }
-    }
-
-    fun createBookCharacterListIntent(
-        context: Context,
-        bookUrl: String,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_CHARACTER_LIST)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-        }
-    }
-
-    fun createBookKnowledgeListIntent(
-        context: Context,
-        bookUrl: String,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_KNOWLEDGE_LIST)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-        }
-    }
-
-    fun createBookKnowledgeDetailIntent(
-        context: Context,
-        bookUrl: String,
-        entryId: String? = null,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_KNOWLEDGE_DETAIL)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-            entryId?.let { putExtra(EXTRA_ENTRY_ID, it) }
-        }
-    }
-
-    fun createBookEventListIntent(
-        context: Context,
-        bookUrl: String,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_EVENT_LIST)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-        }
-    }
-
-    fun createBookEventDetailIntent(
-        context: Context,
-        bookUrl: String,
-        eventId: String? = null,
-    ): Intent {
-        return createLauncherIntent(context).apply {
-            putExtra(EXTRA_START_ROUTE, MainRouteConst.ROUTE_BOOK_EVENT_DETAIL)
-            putExtra(EXTRA_BOOK_URL, bookUrl)
-            eventId?.let { putExtra(EXTRA_EVENT_ID, it) }
         }
     }
 

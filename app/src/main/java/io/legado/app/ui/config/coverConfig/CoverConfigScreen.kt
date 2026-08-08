@@ -11,7 +11,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -31,46 +33,21 @@ import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
 import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
 import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
 import org.koin.androidx.compose.koinViewModel
-import androidx.compose.ui.platform.LocalContext
-import io.legado.app.utils.toastOnUi
-import kotlinx.coroutines.flow.collectLatest
-
-@Composable
-fun CoverConfigRouteScreen(
-    onBackClick: () -> Unit,
-    onNavigateToCoverAlbums: () -> Unit,
-    viewModel: CoverConfigViewModel = koinViewModel(),
-) {
-    val context = LocalContext.current
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) {
-        viewModel.effects.collectLatest { effect ->
-            when (effect) {
-                is CoverConfigEffect.ShowToast -> context.toastOnUi(effect.stringRes)
-            }
-        }
-    }
-    CoverConfigScreen(
-        state = state,
-        onIntent = viewModel::onIntent,
-        onBackClick = onBackClick,
-        onNavigateToCoverAlbums = onNavigateToCoverAlbums,
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CoverConfigScreen(
-    state: CoverConfigUiState,
-    onIntent: (CoverConfigIntent) -> Unit,
     onBackClick: () -> Unit,
     onNavigateToCoverAlbums: () -> Unit,
+    viewModel: CoverConfigViewModel = koinViewModel()
 ) {
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
-    val settings = state.settings
-    val albumState = state.albumSelection
+    val albumState by viewModel.albumState.collectAsStateWithLifecycle()
     val selectedAlbum = albumState.albums
         .firstOrNull { it.id == albumState.selectedAlbumId }
+    var showCoverRuleSheet by remember { mutableStateOf(false) }
+    var showAlbumSelect by remember { mutableStateOf(false) }
+    var showColorPickerByField by remember { mutableStateOf<String?>(null) }
 
     AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -96,25 +73,21 @@ fun CoverConfigScreen(
                 SwitchSettingItem(
                     title = stringResource(R.string.only_wifi),
                     description = stringResource(R.string.only_wifi_summary),
-                    checked = settings.loadOnlyOnWifi,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetLoadOnlyOnWifi(value))
-                    }
+                    checked = CoverConfig.loadCoverOnlyWifi,
+                    onCheckedChange = { CoverConfig.loadCoverOnlyWifi = it }
                 )
 
                 ClickableSettingItem(
                     title = stringResource(R.string.cover_rule),
                     description = stringResource(R.string.cover_rule_summary),
-                    onClick = { onIntent(CoverConfigIntent.ShowSheet(CoverConfigSheet.Rule)) }
+                    onClick = { showCoverRuleSheet = true }
                 )
 
                 SwitchSettingItem(
                     title = stringResource(R.string.use_default_cover),
                     description = stringResource(R.string.use_default_cover_s),
-                    checked = settings.useDefaultCover,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetUseDefaultCover(value))
-                    }
+                    checked = CoverConfig.useDefaultCover,
+                    onCheckedChange = { CoverConfig.useDefaultCover = it }
                 )
 
                 ClickableSettingItem(
@@ -128,30 +101,33 @@ fun CoverConfigScreen(
                             )
                         }"
                     } ?: stringResource(R.string.cover_album_none),
-                    onClick = { onIntent(CoverConfigIntent.ShowSheet(CoverConfigSheet.Album)) }
+                    onClick = { showAlbumSelect = true }
                 )
 
                 SwitchSettingItem(
                     title = stringResource(R.string.cover_show_shadow),
-                    checked = settings.showShadow,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetShowShadow(value))
+                    checked = CoverConfig.coverShowShadow,
+                    onCheckedChange = {
+                        CoverConfig.coverShowShadow = it
+                        viewModel.updateCoverStyle()
                     }
                 )
 
                 SwitchSettingItem(
                     title = stringResource(R.string.cover_show_stroke),
-                    checked = settings.showStroke,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetShowStroke(value))
+                    checked = CoverConfig.coverShowStroke,
+                    onCheckedChange = {
+                        CoverConfig.coverShowStroke = it
+                        viewModel.updateCoverStyle()
                     }
                 )
 
                 SwitchSettingItem(
                     title = stringResource(R.string.default_color),
-                    checked = settings.useDefaultColor,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetUseDefaultColor(value))
+                    checked = CoverConfig.coverDefaultColor,
+                    onCheckedChange = {
+                        CoverConfig.coverDefaultColor = it
+                        viewModel.updateCoverStyle()
                     }
                 )
             }
@@ -159,14 +135,15 @@ fun CoverConfigScreen(
             SplicedColumnGroup {
                 DropdownListSettingItem(
                     title = stringResource(R.string.cover_info_orientation),
-                    selectedValue = settings.infoOrientation,
+                    selectedValue = CoverConfig.coverInfoOrientation,
                     displayEntries = arrayOf(
                         stringResource(R.string.screen_portrait),
                         stringResource(R.string.screen_landscape)
                     ),
                     entryValues = arrayOf("0", "1"),
-                    onValueChange = { value ->
-                        onIntent(CoverConfigIntent.SetInfoOrientation(value))
+                    onValueChange = {
+                        CoverConfig.coverInfoOrientation = it
+                        viewModel.updateCoverStyle()
                     }
                 )
             }
@@ -174,7 +151,7 @@ fun CoverConfigScreen(
             SplicedColumnGroup(title = stringResource(R.string.network_book_badge_setting)) {
                 DropdownListSettingItem(
                     title = stringResource(R.string.network_book_badge_setting),
-                    selectedValue = settings.exploreFilterState.toString(),
+                    selectedValue = CoverConfig.exploreFilterState.toString(),
                     displayEntries = arrayOf(
                         stringResource(R.string.filter_show_all),
                         stringResource(R.string.filter_hide_in_shelf),
@@ -182,8 +159,8 @@ fun CoverConfigScreen(
                         stringResource(R.string.filter_show_not_in_shelf_only)
                     ),
                     entryValues = arrayOf("0", "1", "2", "3"),
-                    onValueChange = { value ->
-                        onIntent(CoverConfigIntent.SetExploreFilterState(value.toInt()))
+                    onValueChange = {
+                        CoverConfig.exploreFilterState = it.toInt()
                     }
                 )
             }
@@ -191,20 +168,14 @@ fun CoverConfigScreen(
             SplicedColumnGroup(title = stringResource(R.string.day)) {
                 ClickableSettingItem(
                     title = stringResource(R.string.text_color),
-                    option = "#${Integer.toHexString(settings.textColor).uppercase()}",
-                    onClick = {
-                        onIntent(
-                            CoverConfigIntent.ShowSheet(
-                                CoverConfigSheet.Color(CoverColorField.Text)
-                            )
-                        )
-                    },
+                    option = "#${Integer.toHexString(CoverConfig.coverTextColor).uppercase()}",
+                    onClick = { showColorPickerByField = "coverTextColor" },
                     trailingContent = {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(settings.textColor))
+                                .background(Color(CoverConfig.coverTextColor))
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         )
                     }
@@ -212,20 +183,14 @@ fun CoverConfigScreen(
 
                 ClickableSettingItem(
                     title = stringResource(R.string.text_shadow_color),
-                    option = "#${Integer.toHexString(settings.shadowColor).uppercase()}",
-                    onClick = {
-                        onIntent(
-                            CoverConfigIntent.ShowSheet(
-                                CoverConfigSheet.Color(CoverColorField.Shadow)
-                            )
-                        )
-                    },
+                    option = "#${Integer.toHexString(CoverConfig.coverShadowColor).uppercase()}",
+                    onClick = { showColorPickerByField = "coverShadowColor" },
                     trailingContent = {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(settings.shadowColor))
+                                .background(Color(CoverConfig.coverShadowColor))
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         )
                     }
@@ -234,40 +199,30 @@ fun CoverConfigScreen(
                 SwitchSettingItem(
                     title = stringResource(R.string.cover_show_name),
                     description = stringResource(R.string.cover_show_name_summary),
-                    checked = settings.showName,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetShowName(value))
-                    }
+                    checked = CoverConfig.coverShowName,
+                    onCheckedChange = { viewModel.updateShowName(it) }
                 )
 
                 SwitchSettingItem(
                     title = stringResource(R.string.cover_show_author),
                     description = stringResource(R.string.cover_show_author_summary),
-                    checked = settings.showAuthor,
-                    enabled = settings.showName,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetShowAuthor(value))
-                    }
+                    checked = CoverConfig.coverShowAuthor,
+                    enabled = CoverConfig.coverShowName,
+                    onCheckedChange = { viewModel.updateShowAuthor(it) }
                 )
             }
 
             SplicedColumnGroup(title = stringResource(R.string.night)) {
                 ClickableSettingItem(
                     title = stringResource(R.string.text_color),
-                    option = "#${Integer.toHexString(settings.textColorDark).uppercase()}",
-                    onClick = {
-                        onIntent(
-                            CoverConfigIntent.ShowSheet(
-                                CoverConfigSheet.Color(CoverColorField.TextDark)
-                            )
-                        )
-                    },
+                    option = "#${Integer.toHexString(CoverConfig.coverTextColorN).uppercase()}",
+                    onClick = { showColorPickerByField = "coverTextColorN" },
                     trailingContent = {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(settings.textColorDark))
+                                .background(Color(CoverConfig.coverTextColorN))
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         )
                     }
@@ -275,20 +230,14 @@ fun CoverConfigScreen(
 
                 ClickableSettingItem(
                     title = stringResource(R.string.text_shadow_color),
-                    option = "#${Integer.toHexString(settings.shadowColorDark).uppercase()}",
-                    onClick = {
-                        onIntent(
-                            CoverConfigIntent.ShowSheet(
-                                CoverConfigSheet.Color(CoverColorField.ShadowDark)
-                            )
-                        )
-                    },
+                    option = "#${Integer.toHexString(CoverConfig.coverShadowColorN).uppercase()}",
+                    onClick = { showColorPickerByField = "coverShadowColorN" },
                     trailingContent = {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(settings.shadowColorDark))
+                                .background(Color(CoverConfig.coverShadowColorN))
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         )
                     }
@@ -297,20 +246,16 @@ fun CoverConfigScreen(
                 SwitchSettingItem(
                     title = stringResource(R.string.cover_show_name),
                     description = stringResource(R.string.cover_show_name_summary),
-                    checked = settings.showNameDark,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetShowNameDark(value))
-                    }
+                    checked = CoverConfig.coverShowNameN,
+                    onCheckedChange = { viewModel.updateShowName(it, true) }
                 )
 
                 SwitchSettingItem(
                     title = stringResource(R.string.cover_show_author),
                     description = stringResource(R.string.cover_show_author_summary),
-                    checked = settings.showAuthorDark,
-                    enabled = settings.showNameDark,
-                    onCheckedChange = { value ->
-                        onIntent(CoverConfigIntent.SetShowAuthorDark(value))
-                    }
+                    checked = CoverConfig.coverShowAuthorN,
+                    enabled = CoverConfig.coverShowNameN,
+                    onCheckedChange = { viewModel.updateShowAuthor(it, true) }
                 )
                 }
             }
@@ -318,46 +263,44 @@ fun CoverConfigScreen(
     }
 
     CoverRuleConfigSheet(
-        show = state.activeSheet == CoverConfigSheet.Rule,
-        state = state.rule,
-        onIntent = onIntent,
-        onDismissRequest = { onIntent(CoverConfigIntent.DismissSheet) },
+        show = showCoverRuleSheet,
+        onDismissRequest = { showCoverRuleSheet = false }
     )
 
-    if (state.activeSheet == CoverConfigSheet.Album) {
+    if (showAlbumSelect) {
         CoverAlbumSelectSheet(
             show = true,
             state = albumState,
-            onSelect = { onIntent(CoverConfigIntent.SelectAlbum(it)) },
+            onSelect = viewModel::selectAlbum,
             onManage = {
-                onIntent(CoverConfigIntent.DismissSheet)
+                showAlbumSelect = false
                 onNavigateToCoverAlbums()
             },
-            onDismissRequest = { onIntent(CoverConfigIntent.DismissSheet) },
+            onDismissRequest = { showAlbumSelect = false },
         )
     }
 
-    (state.activeSheet as? CoverConfigSheet.Color)?.field?.let { field ->
+    showColorPickerByField?.let { field ->
         val initialColor = when (field) {
-            CoverColorField.Text -> settings.textColor
-            CoverColorField.Shadow -> settings.shadowColor
-            CoverColorField.TextDark -> settings.textColorDark
-            CoverColorField.ShadowDark -> settings.shadowColorDark
+            "coverTextColor" -> CoverConfig.coverTextColor
+            "coverShadowColor" -> CoverConfig.coverShadowColor
+            "coverTextColorN" -> CoverConfig.coverTextColorN
+            "coverShadowColorN" -> CoverConfig.coverShadowColorN
+            else -> 0
         }
 
         ColorPickerSheet(
-            show = true,
+            show = showColorPickerByField != null,
             initialColor = initialColor,
-            onDismissRequest = { onIntent(CoverConfigIntent.DismissSheet) },
+            onDismissRequest = { showColorPickerByField = null },
             onColorSelected = { color ->
                 when (field) {
-                    CoverColorField.Text -> onIntent(CoverConfigIntent.SetTextColor(color))
-                    CoverColorField.Shadow -> onIntent(CoverConfigIntent.SetShadowColor(color))
-                    CoverColorField.TextDark -> onIntent(CoverConfigIntent.SetTextColorDark(color))
-                    CoverColorField.ShadowDark ->
-                        onIntent(CoverConfigIntent.SetShadowColorDark(color))
+                    "coverTextColor" -> CoverConfig.coverTextColor = color
+                    "coverShadowColor" -> CoverConfig.coverShadowColor = color
+                    "coverTextColorN" -> CoverConfig.coverTextColorN = color
+                    "coverShadowColorN" -> CoverConfig.coverShadowColorN = color
                 }
-                onIntent(CoverConfigIntent.DismissSheet)
+                viewModel.updateCoverStyle()
             }
         )
     }

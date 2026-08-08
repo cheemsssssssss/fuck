@@ -53,7 +53,6 @@ import io.legado.app.ui.widget.components.AppTextField
 import io.legado.app.ui.widget.components.alert.AppAlertDialog
 import io.legado.app.ui.widget.components.button.AppIconButton
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
-import io.legado.app.ui.widget.components.button.series.MediumTonalButton
 import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.card.NormalCard
 import io.legado.app.ui.widget.components.icon.AppIcon
@@ -310,10 +309,10 @@ private fun CoverAlbumEditorSheet(
         onDismissRequest = onDismissRequest,
         title = album?.name,
         endAction = {
-            MediumTonalButton(
+            SmallPlainButton(
                 onClick = { onAddImages(isDark) },
                 icon = Icons.Default.Add,
-                contentDescription = stringResource(R.string.cover_album_add_images),
+                text = stringResource(R.string.cover_album_add_images),
             )
         },
     ) {
@@ -403,7 +402,7 @@ private fun CoverAlbumDialogs(
         )
 
         is CoverAlbumDialog.Delete -> AppAlertDialog(
-            data = dialog,
+            show = true,
             onDismissRequest = { onIntent(CoverAlbumIntent.DismissDialog) },
             title = stringResource(R.string.cover_album_delete),
             text = stringResource(R.string.cover_album_delete_confirmation, dialog.name),

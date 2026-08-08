@@ -60,7 +60,10 @@ import io.legado.app.R
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.domain.usecase.ExploreKindUiUseCase
 import io.legado.app.help.source.getExploreInfoMap
+import io.legado.app.ui.book.search.SearchActivity
 import io.legado.app.ui.book.search.SearchScope
+import io.legado.app.ui.book.source.edit.BookSourceEditActivity
+import io.legado.app.ui.login.SourceLoginActivity
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LegadoTheme.composeEngine
 import io.legado.app.ui.theme.ThemeResolver
@@ -79,26 +82,41 @@ import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenu
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
 import io.legado.app.ui.widget.components.progressIndicator.AppContainedLoadingIndicator
 import io.legado.app.ui.widget.components.text.AppText
+import io.legado.app.utils.startActivity
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun ExploreScreen(
+    onOpenExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit,
+) {
+    ExploreDiscoveryScreen(onOpenExploreShow = onOpenExploreShow)
+}
 
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalFoundationApi::class,
 )
 @Composable
-fun ExploreRouteScreen(
+private fun ExploreDiscoveryScreen(
     viewModel: ExploreViewModel = koinViewModel(),
     onOpenExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit,
-    onOpenLogin: (sourceUrl: String) -> Unit,
-    onOpenEdit: (sourceUrl: String) -> Unit,
-    onOpenSearch: (scopeRaw: String) -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context as? AppCompatActivity
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val listItems by remember(uiState.items, uiState.expandedId, uiState.exploreKinds) {
+        derivedStateOf { viewModel.buildExploreListItems(uiState) }
+    }
+    var sourceToDeleteUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val sourceToDelete = remember(sourceToDeleteUrl, uiState.items) {
+        uiState.items.firstOrNull { it.bookSourceUrl == sourceToDeleteUrl }
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val exploreKindUseCase: ExploreKindUiUseCase = koinInject()
 
     LaunchedEffect(viewModel, activity, exploreKindUseCase) {
@@ -112,55 +130,19 @@ fun ExploreRouteScreen(
                         sourceUrl = effect.sourceUrl,
                         infoMap = infoMap,
                         activity = activity,
-                        onRefreshKinds = {
-                            uiState.items.firstOrNull { it.bookSourceUrl == effect.sourceUrl }
-                                ?.let { viewModel.onIntent(ExploreIntent.RefreshKinds(it)) }
-                        }
+                        onRefreshKinds = { viewModel.refreshExploreKinds(effect.sourceUrl) }
                     )
-                }
-                is ExploreEffect.OpenEdit -> {
-                    onOpenEdit(effect.sourceUrl)
-                }
-                is ExploreEffect.OpenSearch -> {
-                    onOpenSearch(SearchScope(effect.source).toString())
-                }
-                is ExploreEffect.OpenLogin -> {
-                    onOpenLogin(effect.sourceUrl)
                 }
             }
         }
     }
 
-    ExploreScreen(
-        state = uiState,
-        onIntent = viewModel::onIntent,
-        onOpenExploreShow = onOpenExploreShow,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-fun ExploreScreen(
-    state: ExploreViewModel.ExploreUiState,
-    onIntent: (ExploreIntent) -> Unit,
-    onOpenExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit,
-) {
-    val listItems by remember(state.items, state.expandedId, state.exploreKinds) {
-        derivedStateOf { buildExploreListItems(state) }
-    }
-    var sourceToDeleteUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    val sourceToDelete = remember(sourceToDeleteUrl, state.items) {
-        state.items.firstOrNull { it.bookSourceUrl == sourceToDeleteUrl }
-    }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-
-    val stickyHeaderSource by remember(listItems, state.items) {
+    val stickyHeaderSource by remember(listItems, uiState.items) {
         derivedStateOf {
             val firstIndex = listState.firstVisibleItemIndex
             val item = listItems.getOrNull(firstIndex)
             if (item is ExploreListItem.KindRow) {
-                state.items.find { it.bookSourceUrl == item.sourceUrl }
+                uiState.items.find { it.bookSourceUrl == item.sourceUrl }
             } else {
                 null
             }
@@ -171,29 +153,29 @@ fun ExploreScreen(
 
     ListScaffold(
         title = stringResource(R.string.discovery),
-        state = state,
-        subtitle = state.selectedGroup.ifEmpty { stringResource(R.string.all) },
-        onSearchQueryChange = { onIntent(ExploreIntent.Search(it)) },
-        onSearchToggle = { onIntent(ExploreIntent.ToggleSearch(it)) },
+        state = uiState,
+        subtitle = uiState.selectedGroup.ifEmpty { stringResource(R.string.all) },
+        onSearchQueryChange = { viewModel.search(it) },
+        onSearchToggle = { viewModel.toggleSearchVisible(it) },
         searchPlaceholder = stringResource(R.string.search),
         dropDownMenuContent = { dismiss ->
             RoundDropdownMenuItem(
                 leadingIcon = { MenuItemIcon(Icons.Default.Group) },
                 text = stringResource(R.string.all),
-                onClick = { onIntent(ExploreIntent.SetGroup("")); dismiss() }
+                onClick = { viewModel.setGroup(""); dismiss() }
             )
-            state.groups.forEach { group ->
+            uiState.groups.forEach { group ->
                 RoundDropdownMenuItem(
                     leadingIcon = { MenuItemIcon(Icons.AutoMirrored.Outlined.Label) },
                     text = group,
-                    onClick = { onIntent(ExploreIntent.SetGroup(group)); dismiss() }
+                    onClick = { viewModel.setGroup(group); dismiss() }
                 )
             }
         },
         contentWindowInsets = WindowInsets(0)
     ) { paddingValues ->
         Box(modifier = Modifier.fillMaxSize()) {
-            if (state.items.isEmpty()) {
+            if (uiState.items.isEmpty()) {
                 EmptyMessage(
                     modifier = Modifier
                         .fillMaxSize()
@@ -221,18 +203,31 @@ fun ExploreScreen(
                     when (listItem) {
                         is ExploreListItem.Header -> {
                             val item = listItem.source
-                            val isExpanded = state.expandedId == item.bookSourceUrl
+                            val isExpanded = uiState.expandedId == item.bookSourceUrl
                         ExploreSourceHeader(
                             modifier = Modifier.animateItem(),
                             item = item,
                             isExpanded = isExpanded,
-                            loadingKinds = if (isExpanded) state.loadingKinds else false,
-                            onClick = { onIntent(ExploreIntent.ToggleExpand(item)) },
-                            onTop = { onIntent(ExploreIntent.TopSource(item)) },
-                            onEdit = { onIntent(ExploreIntent.OpenEdit(item)) },
-                            onSearch = { onIntent(ExploreIntent.OpenSearch(item)) },
-                            onLogin = { onIntent(ExploreIntent.OpenLogin(item)) },
-                            onRefresh = { onIntent(ExploreIntent.RefreshKinds(item)) },
+                            loadingKinds = if (isExpanded) uiState.loadingKinds else false,
+                            onClick = { viewModel.toggleExpand(item) },
+                            onTop = { viewModel.topSource(item) },
+                            onEdit = {
+                                context.startActivity<BookSourceEditActivity> {
+                                    putExtra("sourceUrl", item.bookSourceUrl)
+                                }
+                            },
+                            onSearch = {
+                                context.startActivity<SearchActivity> {
+                                    putExtra("searchScope", SearchScope(item).toString())
+                                }
+                            },
+                            onLogin = {
+                                context.startActivity<SourceLoginActivity> {
+                                    putExtra("type", "bookSource")
+                                    putExtra("key", item.bookSourceUrl)
+                                }
+                            },
+                            onRefresh = { viewModel.refreshExploreKinds(item) },
                             onDelete = { sourceToDeleteUrl = item.bookSourceUrl },
                             isMiuix = composeEngine
                         )
@@ -255,21 +250,13 @@ fun ExploreScreen(
                                         },
                                         modifier = Modifier.weight(span.toFloat()),
                                         isMiuix = composeEngine,
-                                        displayNameOverride = state.kindDisplayNames[kind.title],
-                                        valueOverride = state.kindValues[kind.title],
+                                        displayNameOverride = uiState.kindDisplayNames[kind.title],
+                                        valueOverride = uiState.kindValues[kind.title],
                                         onValueChange = { value ->
-                                            onIntent(
-                                                ExploreIntent.UpdateKindValue(
-                                                    listItem.sourceUrl,
-                                                    kind,
-                                                    value,
-                                                )
-                                            )
+                                            viewModel.updateKindValue(listItem.sourceUrl, kind, value)
                                         },
                                         onRunAction = {
-                                            onIntent(
-                                                ExploreIntent.RunKindAction(listItem.sourceUrl, kind)
-                                            )
+                                            viewModel.requestKindAction(listItem.sourceUrl, kind)
                                         }
                                     )
                                 }
@@ -322,7 +309,7 @@ fun ExploreScreen(
         title = stringResource(R.string.sure_del),
         confirmText = stringResource(android.R.string.ok),
         onConfirm = { source ->
-            onIntent(ExploreIntent.DeleteSource(source))
+            viewModel.deleteSource(source)
             sourceToDeleteUrl = null
         },
         dismissText = stringResource(android.R.string.cancel),

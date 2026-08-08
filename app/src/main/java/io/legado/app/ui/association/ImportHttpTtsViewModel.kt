@@ -9,8 +9,8 @@ import io.legado.app.base.BaseViewModel
 import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
+import io.legado.app.data.appDb
 import io.legado.app.data.entities.HttpTTS
-import io.legado.app.data.repository.HttpTtsRepository
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.http.decompressed
 import io.legado.app.help.http.newCallResponseBody
@@ -24,10 +24,7 @@ import io.legado.app.utils.isUri
 import io.legado.app.utils.readText
 import splitties.init.appCtx
 
-class ImportHttpTtsViewModel(
-    app: Application,
-    private val repository: HttpTtsRepository,
-) : BaseViewModel(app) {
+class ImportHttpTtsViewModel(app: Application) : BaseViewModel(app) {
 
     val errorLiveData = MutableLiveData<String>()
     val successLiveData = MutableLiveData<Int>()
@@ -65,7 +62,7 @@ class ImportHttpTtsViewModel(
                     selectSource.add(allSources[index])
                 }
             }
-            repository.insert(*selectSource.toTypedArray())
+            appDb.httpTTSDao.insert(*selectSource.toTypedArray())
         }.onFinally {
             finally.invoke()
         }
@@ -123,7 +120,7 @@ class ImportHttpTtsViewModel(
     private fun comparisonSource() {
         execute {
             allSources.forEach {
-                val source = repository.findById(it.id)
+                val source = appDb.httpTTSDao.get(it.id)
                 checkSources.add(source)
                 selectStatus.add(source == null || source.lastUpdateTime < it.lastUpdateTime)
             }

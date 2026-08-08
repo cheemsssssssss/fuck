@@ -289,7 +289,7 @@ object BookList {
     }
 
     private fun checkExploreJson(bookSource: BookSource) {
-        if (!Debug.hasActiveSession) {
+        if (Debug.callback == null) {
             return
         }
         val json = bookSource.exploreKindsJson()

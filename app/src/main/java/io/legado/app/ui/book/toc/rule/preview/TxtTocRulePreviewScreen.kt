@@ -1,11 +1,11 @@
 package io.legado.app.ui.book.toc.rule.preview
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.entities.TxtTocRule
+import io.legado.app.utils.toastOnUi
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.adaptiveContentPadding
 import io.legado.app.ui.theme.adaptiveHorizontalPadding
@@ -54,17 +56,17 @@ import io.legado.app.ui.widget.components.AppScaffold
 import io.legado.app.ui.widget.components.SearchBar
 import io.legado.app.ui.widget.components.card.GlassCard
 import io.legado.app.ui.widget.components.icon.AppIcons
-import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
+import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
+import io.legado.app.ui.widget.components.topbar.TopBarActionButton
+import io.legado.app.ui.widget.components.AppFloatingActionButton
 import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
+import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
+import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
+import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
 import io.legado.app.ui.widget.components.progressIndicator.AppCircularProgressIndicator
 import io.legado.app.ui.widget.components.rules.RuleEditFields
 import io.legado.app.ui.widget.components.rules.RuleEditSheet
 import io.legado.app.ui.widget.components.text.AppText
-import io.legado.app.ui.widget.components.topbar.GlassMediumFlexibleTopAppBar
-import io.legado.app.ui.widget.components.topbar.GlassTopAppBarDefaults
-import io.legado.app.ui.widget.components.topbar.TopBarActionButton
-import io.legado.app.ui.widget.components.topbar.TopBarNavigationButton
-import io.legado.app.utils.toastOnUi
 import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -111,27 +113,16 @@ fun TxtTocRulePreviewScreen(
     // Chapter list bottom sheet
     when (val sheet = state.activeSheet) {
         is TxtTocRulePreviewSheet.ChapterList -> {
-            val item = state.rules.firstOrNull { it.rule.id == sheet.item.rule.id } ?: sheet.item
             AppModalBottomSheet(
-                data = item,
+                show = true,
                 onDismissRequest = { onIntent(TxtTocRulePreviewIntent.DismissSheet) },
-                title = item.rule.name,
-                startAction = {
-                    TopBarActionButton(
-                        onClick = { onIntent(TxtTocRulePreviewIntent.EditRule(item.rule)) },
-                        imageVector = AppIcons.Edit,
-                        contentDescription = stringResource(R.string.edit),
-                    )
-                },
-                endAction = {
-                    TopBarActionButton(
-                        onClick = { onIntent(TxtTocRulePreviewIntent.ApplyRule) },
-                        imageVector = AppIcons.Check,
-                        contentDescription = stringResource(R.string.ok),
-                    )
-                },
             ) {
-                ChapterListSheetContent(item = item)
+                ChapterListSheetContent(
+                    item = sheet.item,
+                    onEditRule = { rule ->
+                        onIntent(TxtTocRulePreviewIntent.EditRule(rule))
+                    },
+                )
             }
         }
 
@@ -144,9 +135,8 @@ fun TxtTocRulePreviewScreen(
             show = true,
             rule = rule,
             title = stringResource(R.string.txt_toc_rule),
-            label1 = stringResource(R.string.chapter_rule),
+            label1 = stringResource(R.string.regex),
             label2 = stringResource(R.string.example),
-            label3 = stringResource(R.string.volume_rule),
             onDismissRequest = { onIntent(TxtTocRulePreviewIntent.DismissEditDialog) },
             onSave = { updatedRule ->
                 onIntent(TxtTocRulePreviewIntent.SaveRule(updatedRule))
@@ -156,21 +146,18 @@ fun TxtTocRulePreviewScreen(
             toFields = { r ->
                 RuleEditFields(
                     name = r?.name ?: "",
-                    rule1 = r?.chapterRule ?: "",
-                    rule2 = r?.example ?: "",
-                    rule3 = r?.volumeRule ?: ""
+                    rule1 = r?.rule ?: "",
+                    rule2 = r?.example ?: ""
                 )
             },
             fromFields = { fields, old ->
                 old?.copy(
                     name = fields.name,
-                    chapterRule = fields.rule1,
-                    volumeRule = fields.rule3,
+                    rule = fields.rule1,
                     example = fields.rule2
                 ) ?: TxtTocRule(
                     name = fields.name,
-                    chapterRule = fields.rule1,
-                    volumeRule = fields.rule3,
+                    rule = fields.rule1,
                     example = fields.rule2
                 )
             }
@@ -230,6 +217,15 @@ fun TxtTocRulePreviewScreen(
                 },
             )
         },
+        floatingActionButton = {
+            if (state.hasSelection) {
+                AppFloatingActionButton(
+                    onClick = { onIntent(TxtTocRulePreviewIntent.ApplyRule) },
+                    icon = Icons.Default.Check,
+                    tooltipText = stringResource(R.string.ok),
+                )
+            }
+        },
     ) { contentPadding ->
         if (state.loading) {
             Box(
@@ -247,7 +243,7 @@ fun TxtTocRulePreviewScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = adaptiveContentPadding(
                         top = contentPadding.calculateTopPadding(),
-                        bottom = contentPadding.calculateBottomPadding(),
+                        bottom = contentPadding.calculateBottomPadding() + 80.dp,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -255,10 +251,12 @@ fun TxtTocRulePreviewScreen(
                     itemsIndexed(displayRules, key = { _, item -> item.rule.id }) { _, item ->
                         RulePreviewCard(
                             item = item,
-                            isSelected = item.rule.chapterRule == state.selectedRule,
+                            isSelected = item.rule.rule == state.selectedRule,
                             onClick = {
-                                onIntent(TxtTocRulePreviewIntent.SelectRule(item.rule.chapterRule))
-                                onIntent(TxtTocRulePreviewIntent.ShowChapterList(item))
+                                onIntent(TxtTocRulePreviewIntent.SelectRule(item.rule.rule))
+                                if (item.totalCount > 0) {
+                                    onIntent(TxtTocRulePreviewIntent.ShowChapterList(item))
+                                }
                             },
                         )
                     }
@@ -269,17 +267,19 @@ fun TxtTocRulePreviewScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = adaptiveContentPadding(
                         top = contentPadding.calculateTopPadding(),
-                        bottom = contentPadding.calculateBottomPadding(),
+                        bottom = contentPadding.calculateBottomPadding() + 80.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     itemsIndexed(displayRules, key = { _, item -> item.rule.id }) { _, item ->
                         RulePreviewListItem(
                             item = item,
-                            isSelected = item.rule.chapterRule == state.selectedRule,
+                            isSelected = item.rule.rule == state.selectedRule,
                             onClick = {
-                                onIntent(TxtTocRulePreviewIntent.SelectRule(item.rule.chapterRule))
-                                onIntent(TxtTocRulePreviewIntent.ShowChapterList(item))
+                                onIntent(TxtTocRulePreviewIntent.SelectRule(item.rule.rule))
+                                if (item.totalCount > 0) {
+                                    onIntent(TxtTocRulePreviewIntent.ShowChapterList(item))
+                                }
                             },
                         )
                     }
@@ -437,17 +437,45 @@ private fun RulePreviewListItem(
 @Composable
 private fun ChapterListSheetContent(
     item: TocRulePreviewItem,
+    onEditRule: (TxtTocRule) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
     ) {
-        Text(
-            text = stringResource(R.string.chapter_count_format, item.totalCount),
-            style = LegadoTheme.typography.bodyMedium,
-            color = LegadoTheme.colorScheme.onSurfaceVariant,
-        )
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = item.rule.name,
+                style = LegadoTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            TopBarActionButton(
+                onClick = { onEditRule(item.rule) },
+                imageVector = AppIcons.Edit,
+                contentDescription = stringResource(R.string.edit),
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Text(
+                text = stringResource(
+                    R.string.chapter_count_format,
+                    item.totalCount
+                ),
+                style = LegadoTheme.typography.bodyMedium,
+                color = LegadoTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 

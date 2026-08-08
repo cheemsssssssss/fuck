@@ -41,33 +41,16 @@ import io.legado.app.ui.widget.components.image.sourceIcon.SourceIcon
 import io.legado.app.ui.widget.components.menuItem.RoundDropdownMenuItem
 import io.legado.app.ui.widget.components.rules.RuleListScaffold
 import org.koin.androidx.compose.koinViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun RssFavoritesRouteScreen(
-    onBackClick: () -> Unit,
-    onOpenRead: (title: String?, origin: String, link: String?, openUrl: String?) -> Unit,
-    viewModel: RssFavoritesViewModel = koinViewModel()
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    RssFavoritesScreen(
-        state = state,
-        onIntent = viewModel::onIntent,
-        onBackClick = onBackClick,
-        onOpenRead = onOpenRead,
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RssFavoritesScreen(
-    state: RssFavoritesUiState,
-    onIntent: (RssFavoritesIntent) -> Unit,
     onBackClick: () -> Unit,
     onOpenRead: (title: String?, origin: String, link: String?, openUrl: String?) -> Unit,
+    viewModel: RssFavoritesViewModel = koinViewModel()
 ) {
-    val groups = state.groups
+    val state by viewModel.state.collectAsState()
+    val groups by viewModel.groups.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showAddToGroupDialog by remember { mutableStateOf(false) }
@@ -81,8 +64,9 @@ fun RssFavoritesScreen(
         suggestions = groups,
         onDismissRequest = { showAddToGroupDialog = false },
         onConfirm = { text ->
-            onIntent(RssFavoritesIntent.AddSelectedToGroup(text))
+            viewModel.selectionAddToGroups(state.selectedIds, text)
             showAddToGroupDialog = false
+            viewModel.clearSelection()
         }
     )
 
@@ -93,8 +77,9 @@ fun RssFavoritesScreen(
         suggestions = groups,
         onDismissRequest = { showRemoveFromGroupDialog = false },
         onConfirm = { text ->
-            onIntent(RssFavoritesIntent.RemoveSelectedFromGroup(text))
+            viewModel.selectionRemoveFromGroups(state.selectedIds, text)
             showRemoveFromGroupDialog = false
+            viewModel.clearSelection()
         }
     )
 
@@ -106,7 +91,7 @@ fun RssFavoritesScreen(
         suggestions = groups,
         onDismissRequest = { showSetGroupDialog = null },
         onConfirm = { rssStar, text ->
-            onIntent(RssFavoritesIntent.UpdateGroup(rssStar, text))
+            viewModel.updateGroup(rssStar, text)
             showSetGroupDialog = null
         }
     )
@@ -116,12 +101,12 @@ fun RssFavoritesScreen(
         subtitle = state.currentGroup.ifEmpty { stringResource(R.string.all) },
         state = state,
         onBackClick = onBackClick,
-        onSearchToggle = { onIntent(RssFavoritesIntent.ToggleSearch(it)) },
-        onSearchQueryChange = { onIntent(RssFavoritesIntent.Search(it)) },
-        onClearSelection = { onIntent(RssFavoritesIntent.ClearSelection) },
-        onSelectAll = { onIntent(RssFavoritesIntent.SelectAll) },
-        onSelectInvert = { onIntent(RssFavoritesIntent.InvertSelection) },
-        onDeleteSelected = { onIntent(RssFavoritesIntent.DeleteSelected) },
+        onSearchToggle = viewModel::onSearchToggle,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        onClearSelection = viewModel::clearSelection,
+        onSelectAll = viewModel::selectAll,
+        onSelectInvert = viewModel::selectInvert,
+        onDeleteSelected = { viewModel.deleteSelected() },
         snackbarHostState = snackbarHostState,
         selectionSecondaryActions = listOf(
             ActionItem(
@@ -143,7 +128,7 @@ fun RssFavoritesScreen(
                     }
                 },
                 onClick = {
-                    onIntent(RssFavoritesIntent.ChangeGroup(""))
+                    viewModel.onGroupChange("")
                     dismiss()
                 }
             )
@@ -160,7 +145,7 @@ fun RssFavoritesScreen(
                         }
                     },
                     onClick = {
-                        onIntent(RssFavoritesIntent.ChangeGroup(group))
+                        viewModel.onGroupChange(group)
                         dismiss()
                     }
                 )
@@ -174,7 +159,7 @@ fun RssFavoritesScreen(
                     }
                 },
                 onClick = {
-                    onIntent(RssFavoritesIntent.DeleteGroup(state.currentGroup))
+                    viewModel.deleteGroup(state.currentGroup)
                     dismiss()
                 }
             )
@@ -186,7 +171,7 @@ fun RssFavoritesScreen(
                     }
                 },
                 onClick = {
-                    onIntent(RssFavoritesIntent.DeleteAll)
+                    viewModel.deleteAll()
                     dismiss()
                 }
             )
@@ -226,7 +211,7 @@ fun RssFavoritesScreen(
                         isSelected = isSelected,
                         inSelectionMode = state.selectedIds.isNotEmpty(),
                         onToggleSelection = {
-                            onIntent(RssFavoritesIntent.ToggleSelection(rssStar))
+                            viewModel.toggleSelection(rssStar)
                         },
                         leadingContent = if (!rssStar.image.isNullOrBlank()) {
                             {
@@ -261,7 +246,7 @@ fun RssFavoritesScreen(
                             RoundDropdownMenuItem(
                                 text = stringResource(R.string.delete),
                                 onClick = {
-                                    onIntent(RssFavoritesIntent.DeleteStar(rssStar))
+                                    viewModel.deleteStar(rssStar)
                                     dismiss()
                                 }
                             )

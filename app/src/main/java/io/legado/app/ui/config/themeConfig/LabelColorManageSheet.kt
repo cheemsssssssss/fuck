@@ -28,7 +28,7 @@ import androidx.core.graphics.ColorUtils
 import io.legado.app.R
 import io.legado.app.help.config.TagColorGenerator
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.widget.components.button.series.MediumTonalButton
+import io.legado.app.ui.widget.components.button.series.MediumOutlinedButton
 import io.legado.app.ui.widget.components.button.series.SmallPlainButton
 import io.legado.app.ui.widget.components.card.NormalCard
 import io.legado.app.ui.widget.components.card.TextCard
@@ -39,14 +39,12 @@ import io.legado.app.ui.widget.components.modalBottomSheet.AppModalBottomSheet
 @Composable
 fun LabelColorManageSheet(
     show: Boolean,
-    themeColor: Int,
-    colors: List<TagColorPair>,
-    onColorsChange: (List<TagColorPair>) -> Unit,
     onDismissRequest: () -> Unit
 ) {
     val primaryColor = LegadoTheme.colorScheme.primary
-    val tagColors = remember(show, colors) {
-        colors.toMutableStateList()
+    val themeColor = ThemeConfig.themeColor
+    val tagColors = remember(show) {
+        ThemeConfig.getCustomTagColors().toMutableStateList()
     }
     var showColorPicker by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableIntStateOf(-1) }
@@ -57,20 +55,20 @@ fun LabelColorManageSheet(
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.theme_config_manage_label_colors),
         startAction = {
-            MediumTonalButton(
+            MediumOutlinedButton(
                 onClick = {
                     val baseColor = if (themeColor != 0) Color(themeColor) else primaryColor
                     val generatedColors = TagColorGenerator.generateTagColors(baseColor)
                     tagColors.clear()
                     tagColors.addAll(generatedColors)
-                    onColorsChange(tagColors.toList())
+                    ThemeConfig.saveCustomTagColors(tagColors)
                 },
                 icon = Icons.Default.AutoAwesome,
                 contentDescription = stringResource(R.string.ai_generate)
             )
         },
         endAction = {
-            MediumTonalButton(
+            MediumOutlinedButton(
                 onClick = {
                     tagColors.add(TagColorPair(0, 0))
                     editingIndex = tagColors.size - 1
@@ -126,7 +124,7 @@ fun LabelColorManageSheet(
                             SmallPlainButton(
                                 onClick = {
                                     tagColors.removeAt(index)
-                                    onColorsChange(tagColors.toList())
+                                    ThemeConfig.saveCustomTagColors(tagColors)
                                 },
                                 icon = Icons.Default.Delete,
                                 contentDescription = stringResource(R.string.delete)
@@ -153,7 +151,7 @@ fun LabelColorManageSheet(
                     textColor = selectedColor,
                     bgColor = bgColor
                 )
-                onColorsChange(tagColors.toList())
+                ThemeConfig.saveCustomTagColors(tagColors)
                 showColorPicker = false
             }
         )

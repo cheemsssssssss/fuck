@@ -7,7 +7,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.TransitionDrawable
@@ -17,6 +16,7 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import androidx.activity.addCallback
+import androidx.activity.viewModels
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.scale
 import androidx.core.view.HapticFeedbackConstantsCompat
@@ -25,10 +25,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.transition.TransitionManager
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.DynamicColorsOptions
+import androidx.constraintlayout.widget.ConstraintLayout
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.slider.Slider
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.google.android.material.transition.platform.MaterialContainerTransformSharedElementCallback
+import android.graphics.Typeface
+import com.dirror.lyricviewx.OnPlayClickListener
 import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.BookType
@@ -40,29 +43,30 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.databinding.ActivityAudioPlayBinding
-import io.legado.app.domain.gateway.OtherSettingsGateway
-import io.legado.app.domain.gateway.ReadAloudSettingsGateway
 import io.legado.app.domain.model.PlaybackTimer
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.removeType
 import io.legado.app.help.config.AppConfig
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.model.AudioPlay
 import io.legado.app.model.BookCover
 import io.legado.app.model.SourceCallBack
 import io.legado.app.service.AudioPlayService
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.book.changesource.ChangeBookSourceDialog
+import io.legado.app.ui.book.source.edit.BookSourceEditActivity
 import io.legado.app.ui.book.toc.TocActivityResult
-import io.legado.app.ui.config.themeConfig.ThemeConfig
-import io.legado.app.ui.login.SourceLoginType
-import io.legado.app.ui.main.MainActivity
+import io.legado.app.ui.login.SourceLoginActivity
+import io.legado.app.utils.StartActivityContract
 import io.legado.app.utils.ToolbarUtils.setAllIconsColor
 import io.legado.app.utils.applyNavigationBarPadding
+import io.legado.app.utils.dpToPx
 import io.legado.app.utils.gone
 import io.legado.app.utils.observeEvent
 import io.legado.app.utils.observeEventSticky
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.showDialogFragment
+import io.legado.app.utils.startActivity
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.startAnimation
 import io.legado.app.utils.toastOnUi
@@ -74,8 +78,6 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.koin.android.ext.android.inject
-import org.koin.androidx.viewmodel.ext.android.viewModel
 import splitties.views.onLongClick
 import java.util.Locale
 
@@ -88,11 +90,8 @@ class AudioPlayActivity :
     ChangeBookSourceDialog.CallBack,
     AudioPlay.CallBack {
 
-    private val otherSettingsGateway by inject<OtherSettingsGateway>()
-    private val readAloudSettingsGateway by inject<ReadAloudSettingsGateway>()
-
     override val binding by viewBinding(ActivityAudioPlayBinding::inflate)
-    override val viewModel by viewModel<AudioPlayViewModel>()
+    override val viewModel by viewModels<AudioPlayViewModel>()
     private var adjustProgress = false
     private var playMode = AudioPlay.PlayMode.LIST_END_STOP
     private var playSpeed = 1f
@@ -124,7 +123,7 @@ class AudioPlayActivity :
         }
     }
     private val sourceEditResult =
-        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        registerForActivityResult(StartActivityContract(BookSourceEditActivity::class.java)) {
             if (it.resultCode == RESULT_OK) {
                 viewModel.upSource()
             }
@@ -195,27 +194,13 @@ class AudioPlayActivity :
             }
 
             R.id.menu_login -> AudioPlay.bookSource?.let {
-                startActivity(
-                    MainActivity.createSourceLoginIntent(
-                        this,
-                        SourceLoginType.BookSource,
-                        it.bookSourceUrl
-                    )
-                )
-            }
-            R.id.menu_media_control -> lifecycleScope.launch {
-                readAloudSettingsGateway.update {
-                    it.copy(
-                        systemMediaControlCompatibilityChange =
-                            !it.systemMediaControlCompatibilityChange
-                    )
+                startActivity<SourceLoginActivity> {
+                    putExtra("type", "bookSource")
+                    putExtra("key", it.bookSourceUrl)
                 }
             }
-            R.id.menu_wake_lock -> lifecycleScope.launch {
-                otherSettingsGateway.update {
-                    it.copy(audioPlayUseWakeLock = !it.audioPlayUseWakeLock)
-                }
-            }
+            R.id.menu_media_control -> AppConfig.systemMediaControlCompatibilityChange = !AppConfig.systemMediaControlCompatibilityChange
+            R.id.menu_wake_lock -> AppConfig.audioPlayUseWakeLock = !AppConfig.audioPlayUseWakeLock
             R.id.menu_copy_audio_url -> {
                 AudioPlay.book?.let {
                     SourceCallBack.callBackBtn(
@@ -231,9 +216,9 @@ class AudioPlayActivity :
                 }
             }
             R.id.menu_edit_source -> AudioPlay.bookSource?.let {
-                sourceEditResult.launch(
-                    MainActivity.createBookSourceEditIntent(this, it.bookSourceUrl)
-                )
+                sourceEditResult.launch {
+                    putExtra("sourceUrl", it.bookSourceUrl)
+                }
             }
 
             R.id.menu_log -> showDialogFragment<AppLogDialog>()
@@ -637,12 +622,7 @@ class AudioPlayActivity :
             AudioPlay.stop()
             lifecycleScope.launch {
                 withContext(IO) {
-                    AudioPlay.book?.migrateTo(
-                        book,
-                        toc,
-                        AppConfig.replaceEnableDefault,
-                        AppConfig.chineseConverterType,
-                    )
+                    AudioPlay.book?.migrateTo(book, toc)
                     book.removeType(BookType.updateError)
                     AudioPlay.book?.delete()
                     appDb.bookDao.insert(book)

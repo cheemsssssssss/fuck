@@ -8,7 +8,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import io.legado.app.domain.model.settings.hasBackgroundImage
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import org.koin.compose.koinInject
 
 @Composable
@@ -16,17 +16,12 @@ fun AppBackground(
     darkTheme: Boolean,
     content: @Composable () -> Unit
 ) {
-    val themeSettings = LocalAppUiConfiguration.current.theme
-    val hasImageBg = themeSettings.hasBackgroundImage(darkTheme)
-    val bgImagePath = if (darkTheme) {
-        themeSettings.backgroundImageDark
-    } else {
-        themeSettings.backgroundImageLight
-    }
+    val hasImageBg = ThemeConfig.hasImageBg(darkTheme)
+    val bgImagePath = if (darkTheme) ThemeConfig.bgImageDark else ThemeConfig.bgImageLight
     val blur = if (darkTheme) {
-        themeSettings.backgroundImageDarkBlurring
+        ThemeConfig.bgImageNBlurring
     } else {
-        themeSettings.backgroundImageBlurring
+        ThemeConfig.bgImageBlurring
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

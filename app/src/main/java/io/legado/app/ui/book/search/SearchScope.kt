@@ -160,7 +160,9 @@ data class SearchScope(private var scope: String) {
         }
 
         private fun encodeSourceScope(name: String, url: String): String {
-            return BookSearchScope.encodeSource(sanitizeSourceName(name), url)
+            return BookSearchScope.encodeSources(
+                listOf(ScopeSourceItem(sanitizeSourceName(name), url))
+            )
         }
 
         private fun encodeSourceScope(sources: List<BookSourcePart>): String {

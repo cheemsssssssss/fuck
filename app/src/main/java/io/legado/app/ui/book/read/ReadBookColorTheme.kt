@@ -14,9 +14,8 @@ import androidx.core.graphics.toColorInt
 import io.legado.app.data.repository.ReadPreferences
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.config.ReadStyleResolver
-import io.legado.app.model.ReadSessionState
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.ui.theme.LegadoTheme
-import io.legado.app.ui.theme.LocalAppUiConfiguration
 import io.legado.app.ui.theme.ProvideThemeOverride
 import io.legado.app.ui.theme.ThemeOverrideState
 import io.legado.app.ui.theme.ThemeResolver
@@ -30,14 +29,12 @@ import kotlinx.coroutines.withContext
 fun ReadBookColorTheme(
     styleConfig: ReadBookStyleConfig,
     preferences: ReadPreferences,
-    isDarkTheme: Boolean,
     content: @Composable () -> Unit,
 ) {
     ProvideThemeOverride(
         theme = rememberReadBookColorTheme(
             styleConfig = styleConfig,
             preferences = preferences,
-            isAppDark = isDarkTheme,
         ),
         content = content
     )
@@ -47,8 +44,8 @@ fun ReadBookColorTheme(
 private fun rememberReadBookColorTheme(
     styleConfig: ReadBookStyleConfig,
     preferences: ReadPreferences,
-    isAppDark: Boolean,
 ): ThemeOverrideState? {
+    val isAppDark = LegadoTheme.isDark
     val paletteStyle = preferences.readMenuPaletteStyle
     return when (preferences.readBarStyle) {
         1 -> rememberReadBackgroundTheme(styleConfig, isAppDark, paletteStyle)
@@ -67,38 +64,21 @@ private fun rememberReadBackgroundTheme(
     styleConfig: ReadBookStyleConfig,
     isAppDark: Boolean,
     paletteStyle: String,
-): ThemeOverrideState {
-    val fallbackSeedColor = LegadoTheme.seedColor
-        .takeUnless { it == Color.Unspecified }
-        ?: LegadoTheme.colorScheme.primary
+): ThemeOverrideState? {
     val background = remember(styleConfig, isAppDark) {
-        runCatching {
-            ReadStyleResolver.currentBackground(ReadBookConfig.durConfig, isAppDark)
-        }.getOrNull()
-    }
-    // Keep the last resolved image seed while the next background is decoded.
-    var resolvedImageSeedColor by remember { mutableStateOf<Color?>(null) }
-    val solidSeedColor = remember(background) {
-        background
-            ?.takeIf { it.type == 0 }
-            ?.value
-            ?.toColorOrNull()
-    }
+        runCatching { ReadStyleResolver.currentBackground(ReadBookConfig.durConfig) }.getOrNull()
+    } ?: return null
+    var seedColor by remember(background) { mutableStateOf<Color?>(null) }
 
     LaunchedEffect(background, styleConfig, isAppDark) {
-        if (background != null && background.type != 0) {
-            val seedColor = extractCurrentReadBackgroundSeed(isAppDark)
-                ?: ReadSessionState.backgroundMeanColor.takeIf { it != 0 }?.let(::Color)
-            if (seedColor != null) {
-                resolvedImageSeedColor = seedColor
-            }
+        seedColor = when (background.type) {
+            0 -> background.value.toColorOrNull()
+            else -> extractCurrentReadBackgroundSeed()
+                ?: ReadBookConfig.bgMeanColor.takeIf { it != 0 }?.let(::Color)
         }
     }
 
-    val sourceColor = solidSeedColor
-        ?: resolvedImageSeedColor
-        ?: ReadSessionState.backgroundMeanColor.takeIf { it != 0 }?.let(::Color)
-        ?: fallbackSeedColor
+    val sourceColor = seedColor ?: return null
     return rememberReadThemeOverride(
         seedColor = sourceColor,
         backgroundColor = null,
@@ -159,6 +139,12 @@ private fun rememberCustomReadMenuTheme(
         fallbackDark = isAppDark,
         deriveDarkFromColor = false,
         paletteStyle = paletteStyle,
+    ) ?: buildReadThemeOverride(
+        seedColor = accentColor,
+        backgroundColor = null,
+        containerColor = null,
+        isDark = isAppDark,
+        paletteStyle = paletteStyle,
     )
 }
 
@@ -170,24 +156,13 @@ private fun rememberCustomReadMenuThemeOverride(
     isDark: Boolean,
     paletteStyle: String,
 ): ThemeOverrideState {
-    val themeSettings = LocalAppUiConfiguration.current.theme
-    return remember(
-        accentColor,
-        menuBackgroundColor,
-        menuContainerColor,
-        isDark,
-        paletteStyle,
-        themeSettings.materialVersion,
-        themeSettings.paletteStyle,
-    ) {
+    return remember(accentColor, menuBackgroundColor, menuContainerColor, isDark, paletteStyle) {
         buildReadThemeOverride(
             seedColor = accentColor,
             backgroundColor = null,
             containerColor = null,
             isDark = isDark,
             paletteStyle = paletteStyle,
-            materialVersion = themeSettings.materialVersion,
-            defaultPaletteStyle = themeSettings.paletteStyle,
         ).let { base ->
             base.copy(
                 colorScheme = base.colorScheme.withCustomReadMenuColors(
@@ -208,8 +183,7 @@ private fun rememberReadThemeOverride(
     fallbackDark: Boolean = LegadoTheme.isDark,
     deriveDarkFromColor: Boolean = true,
     paletteStyle: String = "",
-): ThemeOverrideState {
-    val themeSettings = LocalAppUiConfiguration.current.theme
+): ThemeOverrideState? {
     val isDark = remember(backgroundColor, containerColor, fallbackDark, deriveDarkFromColor) {
         if (deriveDarkFromColor) {
             (containerColor ?: backgroundColor)?.let { it.luminance() < 0.5f } ?: fallbackDark
@@ -217,23 +191,13 @@ private fun rememberReadThemeOverride(
             fallbackDark
         }
     }
-    return remember(
-        seedColor,
-        backgroundColor,
-        containerColor,
-        isDark,
-        paletteStyle,
-        themeSettings.materialVersion,
-        themeSettings.paletteStyle,
-    ) {
+    return remember(seedColor, backgroundColor, containerColor, isDark, paletteStyle) {
         buildReadThemeOverride(
             seedColor = seedColor,
             backgroundColor = backgroundColor,
             containerColor = containerColor,
             isDark = isDark,
             paletteStyle = paletteStyle,
-            materialVersion = themeSettings.materialVersion,
-            defaultPaletteStyle = themeSettings.paletteStyle,
         )
     }
 }
@@ -244,14 +208,12 @@ private fun buildReadThemeOverride(
     containerColor: Color?,
     isDark: Boolean,
     paletteStyle: String = "",
-    materialVersion: String,
-    defaultPaletteStyle: String,
 ): ThemeOverrideState {
-    val colorSpec = ThemeResolver.resolveColorSpecFromMaterialVersion(materialVersion)
+    val colorSpec = ThemeResolver.resolveColorSpecFromMaterialVersion(ThemeConfig.materialVersion)
     val resolvedPaletteStyle = paletteStyle
         .takeIf { it.isNotBlank() }
         ?.let { ThemeResolver.resolvePaletteStyle(it) }
-        ?: ThemeResolver.resolvePaletteStyle(defaultPaletteStyle)
+        ?: ThemeResolver.resolvePaletteStyle(ThemeConfig.paletteStyle)
     val base = buildThemeOverrideState(
         seedColor = seedColor,
         isDark = isDark,
@@ -327,14 +289,13 @@ private fun ReadPreferences.readMenuContainerColor(isDark: Boolean): Int {
     }
 }
 
-private suspend fun extractCurrentReadBackgroundSeed(isDarkTheme: Boolean): Color? {
+private suspend fun extractCurrentReadBackgroundSeed(): Color? {
     return withContext(Dispatchers.Default) {
         runCatching {
             val drawable = ReadStyleResolver.currentBackgroundDrawable(
                 config = ReadBookConfig.durConfig,
                 width = 128,
-                height = 128,
-                isNightTheme = isDarkTheme,
+                height = 128
             )
             if (drawable is ColorDrawable) {
                 Color(drawable.color)

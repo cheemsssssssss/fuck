@@ -39,18 +39,18 @@ import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.entities.SearchContentHistory
 import io.legado.app.ui.theme.LegadoTheme
@@ -65,7 +65,6 @@ import io.legado.app.ui.widget.components.button.series.SmallToggleButton
 import io.legado.app.ui.widget.components.button.series.ToggleStyle
 import io.legado.app.ui.widget.components.card.TextCard
 import io.legado.app.ui.widget.components.icon.AppIcon
-import io.legado.app.ui.widget.components.icon.AppIcons
 import io.legado.app.ui.widget.components.lazylist.FastScrollLazyColumn
 import io.legado.app.ui.widget.components.progressIndicator.AppLinearProgressIndicator
 import io.legado.app.ui.widget.components.text.AppText
@@ -78,58 +77,28 @@ import org.koin.androidx.compose.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SearchContentRouteScreen(
+fun SearchContentScreen(
     onBack: () -> Unit,
-    autoFocus: Boolean = true,
     viewModel: SearchContentViewModel = koinViewModel()
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                SearchContentEffect.NavigateBack -> onBack()
-            }
-        }
-    }
-    DisposableEffect(viewModel) {
-        onDispose { viewModel.onIntent(SearchContentIntent.LeaveSearch) }
-    }
-    SearchContentScreen(
-        state = state,
-        autoFocus = autoFocus,
-        onIntent = viewModel::onIntent,
-        onBack = onBack,
-    )
-}
+    val uiState by viewModel.uiState.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+    val replaceEnabled by viewModel.replaceEnabled.collectAsState()
+    val regexReplace by viewModel.regexReplace.collectAsState()
+    val searchHistory by viewModel.searchHistory.collectAsState()
+    val historyOnlyThisBook by viewModel.historyOnlyThisBook.collectAsState()
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun SearchContentScreen(
-    state: SearchContentUiState,
-    autoFocus: Boolean = true,
-    onIntent: (SearchContentIntent) -> Unit,
-    onBack: () -> Unit,
-) {
-    val searchQuery = state.searchQuery
-    val replaceEnabled = state.replaceEnabled
-    val regexReplace = state.regexReplace
-    val searchHistory = state.searchHistory
-    val historyOnlyThisBook = state.historyOnlyThisBook
-
-    val isSearching = state.isSearching
-    val searchResults = state.searchResults
-    val durChapterIndex = state.durChapterIndex
-    val isEInkMode = state.isEInkMode
-    val error = state.error
+    val isSearching = uiState.isSearching
+    val searchResults = uiState.searchResults
+    val durChapterIndex = uiState.durChapterIndex
+    val error = uiState.error
 
     val scrollBehavior = GlassTopAppBarDefaults.defaultScrollBehavior()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val hideSearchKeyboard = {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
+
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.leaveSearch() }
     }
 
     val scrollToCurrentChapter = {
@@ -142,13 +111,13 @@ fun SearchContentScreen(
     }
 
     LaunchedEffect(searchResults) {
-        if (searchResults.isNotEmpty() && state.shouldAutoScroll) {
+        if (searchResults.isNotEmpty() && viewModel.shouldAutoScroll()) {
             val targetIndex = searchResults.indexOfFirst { it.chapterIndex == durChapterIndex }
             if (targetIndex != -1) {
                 snapshotFlow { listState.layoutInfo.totalItemsCount }.collect { count ->
                     if (count > targetIndex) {
                         listState.animateScrollToItem(targetIndex)
-                        onIntent(SearchContentIntent.MarkAutoScrollDone)
+                        viewModel.markScrollDone()
                         return@collect
                     }
                 }
@@ -179,7 +148,7 @@ fun SearchContentScreen(
                         ) {
                             TopBarAnimatedActionButton(
                                 checked = replaceEnabled,
-                                onCheckedChange = { onIntent(SearchContentIntent.ToggleReplace(it)) },
+                                onCheckedChange = { viewModel.toggleReplace(it) },
                                 iconChecked = Icons.Default.FindReplace,
                                 iconUnchecked = Icons.Default.FindReplace,
                                 activeText = "替换开启",
@@ -188,7 +157,7 @@ fun SearchContentScreen(
 
                             TopBarAnimatedActionButton(
                                 checked = regexReplace,
-                                onCheckedChange = { onIntent(SearchContentIntent.ToggleRegex(it)) },
+                                onCheckedChange = { viewModel.toggleRegex(it) },
                                 iconChecked = Icons.Default.Code,
                                 iconUnchecked = Icons.Default.Code,
                                 activeText = "正则开启",
@@ -203,21 +172,8 @@ fun SearchContentScreen(
                 ) {
                     SearchBar(
                         query = searchQuery,
-                        autoFocus = autoFocus,
                         scrollState = listState,
-                        onQueryChange = { onIntent(SearchContentIntent.UpdateQuery(it)) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                SmallPlainButton(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    onClick = {
-                                        onIntent(SearchContentIntent.UpdateQuery(""))
-                                    },
-                                    icon = AppIcons.Close,
-                                    contentDescription = stringResource(R.string.clear)
-                                )
-                            }
-                        }
+                        onQueryChange = { viewModel.onQueryChange(it) }
                     )
                 }
 
@@ -235,7 +191,7 @@ fun SearchContentScreen(
                 ),
                 onClick = {
                     if (isSearching) {
-                        onIntent(SearchContentIntent.StopSearch)
+                        viewModel.stopSearch()
                     } else {
                         scrollToCurrentChapter()
                     }
@@ -282,15 +238,10 @@ fun SearchContentScreen(
                         SearchHistoryList(
                             history = searchHistory,
                             onlyThisBook = historyOnlyThisBook,
-                            onHistoryClick = {
-                                hideSearchKeyboard()
-                                onIntent(SearchContentIntent.UpdateQuery(it.query))
-                            },
-                            onDeleteHistory = {
-                                onIntent(SearchContentIntent.DeleteHistory(it))
-                            },
-                            onClearHistory = { onIntent(SearchContentIntent.ClearHistory) },
-                            onToggleScope = { onIntent(SearchContentIntent.ToggleHistoryScope) }
+                            onHistoryClick = { viewModel.onQueryChange(it.query) },
+                            onDeleteHistory = { viewModel.deleteHistory(it) },
+                            onClearHistory = { viewModel.clearHistory() },
+                            onToggleScope = { viewModel.toggleHistoryScope() }
                         )
                     }
                     SearchContentState.EmptyResult -> {
@@ -311,10 +262,11 @@ fun SearchContentScreen(
                                 SearchResultItem(
                                     modifier = Modifier.animateItem(),
                                     result = result,
-                                    isEInkMode = isEInkMode,
                                     isCurrentChapter = result.chapterIndex == durChapterIndex,
                                     onClick = {
-                                        onIntent(SearchContentIntent.OpenResult(result))
+                                        if (viewModel.onSearchResultClick(result)) {
+                                            onBack()
+                                        }
                                     }
                                 )
                             }
@@ -424,7 +376,6 @@ fun SearchHistoryList(
 fun SearchResultItem(
     modifier: Modifier,
     result: SearchResult,
-    isEInkMode: Boolean,
     isCurrentChapter: Boolean,
     onClick: () -> Unit
 ) {
@@ -442,10 +393,13 @@ fun SearchResultItem(
 
             Column {
                 AppText(
-                    text = result.getTitleAnnotatedString(
-                        accentColor = LegadoTheme.colorScheme.primary,
-                        isEInkMode = isEInkMode,
-                    ),
+                    text = buildAnnotatedString {
+                        append(
+                            result.getTitleSpannable(
+                                LegadoTheme.colorScheme.primary.toArgb()
+                            )
+                        )
+                    },
                     style = LegadoTheme.typography.titleSmall
                 )
 
@@ -456,12 +410,15 @@ fun SearchResultItem(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 AppText(
-                    text = result.getContentAnnotatedString(
-                        textColor = LegadoTheme.colorScheme.onSurface,
-                        accentColor = LegadoTheme.colorScheme.primary,
-                        backgroundColor = LegadoTheme.colorScheme.primaryContainer,
-                        isEInkMode = isEInkMode,
-                    ),
+                    text = buildAnnotatedString {
+                        append(
+                            result.getContentSpannable(
+                                textColor = LegadoTheme.colorScheme.onSurface.toArgb(),
+                                accentColor = LegadoTheme.colorScheme.primary.toArgb(),
+                                bgColor = LegadoTheme.colorScheme.primaryContainer.toArgb()
+                            )
+                        )
+                    },
                     style = LegadoTheme.typography.bodyMedium
                 )
             }

@@ -1,8 +1,8 @@
 package io.legado.app.ui.widget.components.effect
 
-object BgEffectConfig {
+internal object BgEffectConfig {
 
-    class Config(
+    internal class Config(
         val points: FloatArray,
         val colors1: FloatArray,
         val colors2: FloatArray,

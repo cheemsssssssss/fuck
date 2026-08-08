@@ -1,5 +1,6 @@
 package io.legado.app.help
 
+import android.content.SharedPreferences
 import android.net.Uri
 import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
@@ -7,7 +8,6 @@ import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.config.AppConfig
-import io.legado.app.help.config.AppConfigStore
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.BackupRestoreLock
@@ -24,6 +24,7 @@ import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
 import io.legado.app.utils.UrlUtil
 import io.legado.app.utils.compress.ZipUtils
+import io.legado.app.utils.defaultSharedPreferences
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isJson
 import io.legado.app.utils.normalizeFileName
@@ -33,14 +34,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import splitties.init.appCtx
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -67,10 +66,10 @@ sealed class WebDavState {
     ) : WebDavState()
 }
 
-@OptIn(kotlinx.coroutines.FlowPreview::class)
 class WebDavManager(
+    private val prefs: SharedPreferences = appCtx.defaultSharedPreferences,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
-) {
+) : SharedPreferences.OnSharedPreferenceChangeListener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val configFlow = MutableStateFlow(readConfig())
@@ -80,22 +79,12 @@ class WebDavManager(
     private var refreshJob: Job? = null
 
     init {
-        scope.launch {
-            merge(
-                AppConfigStore.observeString(PreferKey.webDavUrl).drop(1),
-                AppConfigStore.observeString(PreferKey.webDavAccount).drop(1),
-                AppConfigStore.observeString(PreferKey.webDavPassword).drop(1),
-                AppConfigStore.observeString(PreferKey.webDavDir).drop(1),
-                AppConfigStore.observeString(PreferKey.webDavDeviceName).drop(1),
-            ).debounce(100).collect {
-                configFlow.value = readConfig()
-                refresh()
-            }
-        }
+        prefs.registerOnSharedPreferenceChangeListener(this)
         refresh()
     }
 
     fun close() {
+        prefs.unregisterOnSharedPreferenceChangeListener(this)
         scope.cancel()
     }
 
@@ -281,6 +270,18 @@ class WebDavManager(
                     appDb.bookDao.update(book)
                 }
             }
+        }
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (key == PreferKey.webDavUrl
+            || key == PreferKey.webDavAccount
+            || key == PreferKey.webDavPassword
+            || key == PreferKey.webDavDir
+            || key == PreferKey.webDavDeviceName
+        ) {
+            configFlow.value = readConfig()
+            refresh()
         }
     }
 

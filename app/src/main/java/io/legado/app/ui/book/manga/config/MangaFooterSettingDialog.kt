@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import androidx.core.view.isVisible
-import androidx.lifecycle.lifecycleScope
 import androidx.transition.TransitionManager
 import com.google.android.material.chip.Chip
 import com.jaredrummler.android.colorpicker.ColorPickerDialog
@@ -13,7 +12,7 @@ import io.legado.app.R
 import io.legado.app.base.BaseBottomSheetDialogFragment
 import io.legado.app.constant.EventBus
 import io.legado.app.databinding.DialogMangaFooterSettingBinding
-import io.legado.app.domain.gateway.MangaSettingsGateway
+import io.legado.app.ui.config.readMangaConfig.ReadMangaConfig
 import io.legado.app.ui.book.manga.entities.MangaFooterConfig
 import io.legado.app.ui.widget.ReaderInfoBarView
 import io.legado.app.utils.GSON
@@ -21,8 +20,6 @@ import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.viewbindingdelegate.viewBinding
-import kotlinx.coroutines.launch
-import org.koin.android.ext.android.inject
 
 class MangaFooterSettingDialog :
     BaseBottomSheetDialogFragment(R.layout.dialog_manga_footer_setting) {
@@ -31,8 +28,7 @@ class MangaFooterSettingDialog :
         const val MANGA_B = 1919
     }
 
-    private val mangaSettingsGateway: MangaSettingsGateway by inject()
-    val config = GSON.fromJsonObject<MangaFooterConfig>(mangaSettingsGateway.currentSettings.footerConfig).getOrNull()
+    val config = GSON.fromJsonObject<MangaFooterConfig>(ReadMangaConfig.mangaFooterConfig).getOrNull()
         ?: MangaFooterConfig()
 
     var initialWebtoonSidePadding: Int = 0
@@ -64,20 +60,18 @@ class MangaFooterSettingDialog :
                             mode == MangaScrollMode.WEBTOON_WITH_GAP
                 }
                 setOnLongClickListener {
-                    lifecycleScope.launch {
-                        mangaSettingsGateway.update { it.copy(scrollMode = mode) }
-                    }
+                    ReadMangaConfig.mangaScrollMode = mode
                     toastOnUi("已设置为全局默认模式")
                     true
                 }
             })
         }
 
-        binding.btnBackgroundColor.color = mangaSettingsGateway.currentSettings.background
+        binding.btnBackgroundColor.color = ReadMangaConfig.mangaBackground
         binding.btnBackgroundColor.setOnClickListener {
             dismiss()
             ColorPickerDialog.newBuilder()
-                .setColor(mangaSettingsGateway.currentSettings.background)
+                .setColor(ReadMangaConfig.mangaBackground)
                 .setShowAlphaSlider(false)
                 .setDialogType(ColorPickerDialog.TYPE_CUSTOM)
                 .setDialogId(MANGA_B)
@@ -96,56 +90,56 @@ class MangaFooterSettingDialog :
         }
 
         binding.checkboxDisableClickScroll.apply {
-            isChecked = mangaSettingsGateway.currentSettings.disableClickScroll
+            isChecked = ReadMangaConfig.disableClickScroll
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onClickScrollDisabledChanged(isChecked)
             }
         }
 
         binding.checkboxScrollAnimation.apply {
-            isChecked = mangaSettingsGateway.currentSettings.disableMangaScrollAnimation
+            isChecked = ReadMangaConfig.disableMangaScrollAnimation
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onScrollAniDisabledChanged(isChecked)
             }
         }
 
         binding.checkboxMangaCrossFade.apply {
-            isChecked = mangaSettingsGateway.currentSettings.disableMangaCrossFade
+            isChecked = ReadMangaConfig.disableMangaCrossFade
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onCrossFadeDisabledChanged(isChecked)
             }
         }
 
         binding.checkboxDisableMangaScale.apply {
-            isChecked = mangaSettingsGateway.currentSettings.disableMangaScale
+            isChecked = ReadMangaConfig.disableMangaScale
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onMangaScaleDisabledChanged(isChecked)
             }
         }
 
         binding.checkboxHideMangaTitle.apply {
-            isChecked = mangaSettingsGateway.currentSettings.hideTitle
+            isChecked = ReadMangaConfig.hideMangaTitle
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onHideMangaTitleChanged(isChecked)
             }
         }
 
         binding.checkboxVolumeKeyPage.apply {
-            isChecked = mangaSettingsGateway.currentSettings.volumeKeyPage
+            isChecked = ReadMangaConfig.mangaVolumeKeyPage
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onVolumeKeyPageChanged(isChecked)
             }
         }
 
         binding.reverseVolumeKeyPage.apply {
-            isChecked = mangaSettingsGateway.currentSettings.reverseVolumeKeyPage
+            isChecked = ReadMangaConfig.reverseVolumeKeyPage
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onReverseVolumeKeyPageChanged(isChecked)
             }
         }
 
         binding.checkboxMangaLongClick.apply {
-            isChecked = mangaSettingsGateway.currentSettings.longClick
+            isChecked = ReadMangaConfig.mangaLongClick
             setOnCheckedChangeListener { _, isChecked ->
                 callback?.onMangaLongClickChanged(isChecked)
             }
@@ -261,9 +255,7 @@ class MangaFooterSettingDialog :
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        lifecycleScope.launch {
-            mangaSettingsGateway.update { it.copy(footerConfig = GSON.toJson(config)) }
-        }
+        ReadMangaConfig.mangaFooterConfig = GSON.toJson(config)
     }
 
     private fun updateChapterText() {

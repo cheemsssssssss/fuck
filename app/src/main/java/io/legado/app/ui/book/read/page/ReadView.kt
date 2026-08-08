@@ -6,20 +6,19 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.util.AttributeSet
-import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
-import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
-import android.widget.TextView
-import androidx.core.view.ViewCompat
-import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.PageAnim
-import io.legado.app.model.ReadSessionState
+import io.legado.app.data.entities.BookProgress
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.model.ReadAloud
+import io.legado.app.model.ReadBook
+import io.legado.app.service.BaseReadAloudService
 
 import io.legado.app.ui.book.read.page.api.DataSource
 import io.legado.app.ui.book.read.page.delegate.CoverPageDelegate
@@ -37,12 +36,12 @@ import io.legado.app.ui.book.read.page.entities.TextPage
 import io.legado.app.ui.book.read.page.entities.TextPos
 import io.legado.app.ui.book.read.page.entities.column.TextBaseColumn
 import io.legado.app.ui.book.read.page.provider.ChapterProvider
-import io.legado.app.ui.book.read.page.provider.TipStyleProvider
 import io.legado.app.ui.book.read.page.provider.LayoutProgressListener
 import io.legado.app.ui.book.read.page.provider.TextPageFactory
 import io.legado.app.ui.config.readConfig.ReadConfig
 import io.legado.app.utils.activity
 import io.legado.app.utils.invisible
+import io.legado.app.utils.longToastOnUi
 
 import io.legado.app.utils.throttle
 import java.text.BreakIterator
@@ -55,15 +54,15 @@ import kotlin.math.abs
 class ReadView(
     context: Context,
     attrs: AttributeSet? = null,
-    private val callBack: CallBack,
+    callBack: CallBack? = null,
     contentCallBack: ContentTextView.CallBack? = null,
-    private val eventListener: ReaderEventListener,
-    private val pageSource: ReaderPageSource,
 ) :
     FrameLayout(context, attrs),
     DataSource, LayoutProgressListener {
 
-    var pageFactory: TextPageFactory = TextPageFactory(this, pageSource)
+    private var injectedCallBack: CallBack? = callBack
+    val callBack: CallBack get() = injectedCallBack ?: activity as CallBack
+    var pageFactory: TextPageFactory = TextPageFactory(this)
     var pageDelegate: PageDelegate? = null
         private set(value) {
             field?.onDestroy()
@@ -121,29 +120,15 @@ class ReadView(
     private val upProgressThrottle = throttle(200) { post { upProgress() } }
     val autoPager = AutoPager(this)
     val isAutoPage get() = autoPager.isRunning
-    private var accessibilityPageText = ""
 
     init {
-        if (!isInEditMode) {
-            // 重开阅读器的唯一快照重建入口：ReadConfigUpdateBus 无 replay，上一会话关闭后改的
-            // 配置（如设置页的「隐藏状态栏」）没有任何 effect 会补发；PageView 构造期就要读
-            // TipStyleProvider.style，所以必须在 addView 之前重建。两份快照纯派生、幂等。
-            ChapterProvider.upRenderStyle()
-            TipStyleProvider.upTipStyle()
-        }
         addView(nextPage)
         addView(curPage)
         addView(prevPage)
-        // 三个 PageView 只负责把同一页绘制到 Canvas；它们的内部 View 没有正文语义。
-        // 读屏应只命中下面由 ReadView 提供的当前页文本节点。
-        listOf(prevPage, curPage, nextPage).forEach {
-            it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         isClickable = true
         isFocusable = true
-        ViewCompat.setScreenReaderFocusable(this, true)
         prevPage.invisible()
         nextPage.invisible()
         curPage.markAsMainView()
@@ -192,9 +177,6 @@ class ReadView(
     override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean {
         return true
     }
-
-    // Canvas 正文没有子级语义，触摸探索必须命中本页级节点。
-    override fun onInterceptHoverEvent(event: MotionEvent): Boolean = true
 
     /**
      * 触摸事件
@@ -302,9 +284,7 @@ class ReadView(
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        // The Canvas-rendered page is exposed as one stable text node.
-        info.className = TextView::class.java.name
-        info.text = accessibilityPageText
+        info.className = ReadView::class.java.name
         info.isScrollable = true
         info.addAction(
             AccessibilityNodeInfo.AccessibilityAction(
@@ -326,13 +306,6 @@ class ReadView(
         )
     }
 
-    override fun onInitializeAccessibilityEvent(event: AccessibilityEvent) {
-        super.onInitializeAccessibilityEvent(event)
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
-        }
-    }
-
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
         return when (action) {
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
@@ -348,7 +321,7 @@ class ReadView(
             AccessibilityNodeInfo.ACTION_CLICK -> {
                 performClick()
                 pageDelegate?.dismissSnackBar()
-                eventListener.onEvent(ReaderEvent.ShowActionMenu)
+                callBack.showActionMenu()
                 true
             }
 
@@ -527,22 +500,31 @@ class ReadView(
         when (action) {
             0 -> {
                 pageDelegate?.dismissSnackBar()
-                eventListener.onEvent(ReaderEvent.ShowActionMenu)
+                callBack.showActionMenu()
             }
 
             1 -> pageDelegate?.nextPageByAnim(defaultAnimationSpeed)
             2 -> pageDelegate?.prevPageByAnim(defaultAnimationSpeed)
-            3 -> eventListener.onEvent(ReaderEvent.NextChapter)
-            4 -> eventListener.onEvent(ReaderEvent.PrevChapter)
-            5 -> eventListener.onEvent(ReaderEvent.ReadAloudPrevParagraph)
-            6 -> eventListener.onEvent(ReaderEvent.ReadAloudNextParagraph)
-            7 -> eventListener.onEvent(ReaderEvent.AddBookmark)
-            8 -> eventListener.onEvent(ReaderEvent.OpenContentEdit)
-            9 -> eventListener.onEvent(ReaderEvent.ChangeReplaceRuleState)
-            10 -> eventListener.onEvent(ReaderEvent.OpenChapterList)
-            11 -> eventListener.onEvent(ReaderEvent.OpenSearch)
-            12 -> eventListener.onEvent(ReaderEvent.SyncProgress)
-            13 -> eventListener.onEvent(ReaderEvent.ToggleReadAloudPause)
+            3 -> ReadBook.moveToNextChapter(true)
+            4 -> ReadBook.moveToPrevChapter(upContent = true, toLast = false)
+            5 -> ReadAloud.prevParagraph(context)
+            6 -> ReadAloud.nextParagraph(context)
+            7 -> callBack.addBookmark()
+            8 -> callBack.openContentEdit()
+            9 -> callBack.changeReplaceRuleState()
+            10 -> callBack.openChapterList()
+            11 -> callBack.openSearchActivity(null)
+            12 -> ReadBook.syncProgress(
+                { progress -> callBack.sureNewProgress(progress) },
+                { context.longToastOnUi(context.getString(R.string.upload_book_success)) },
+                { context.longToastOnUi(context.getString(R.string.sync_book_progress_success)) })
+            13 -> {
+                if (BaseReadAloudService.isPlay()) {
+                    ReadAloud.pause(context)
+                } else {
+                    ReadAloud.resume(context)
+                }
+            }
         }
     }
 
@@ -601,9 +583,9 @@ class ReadView(
      * 更新翻页动画
      */
     fun upPageAnim(upRecorder: Boolean = false) {
-        isScroll = pageSource.pageAnim == 3
+        isScroll = ReadBook.pageAnim() == 3
         ChapterProvider.upLayout()
-        when (pageSource.pageAnim) {
+        when (ReadBook.pageAnim()) {
             PageAnim.coverPageAnim -> if (pageDelegate !is CoverPageDelegate) {
                 pageDelegate = CoverPageDelegate(this)
             }
@@ -649,19 +631,7 @@ class ReadView(
      */
     override fun upContent(relativePosition: Int, resetPageOffset: Boolean) {
         post {
-            val text = pageFactory.curPage.text
-            updateAccessibilityPageText(text)
-            if (BuildConfig.DEBUG) {
-                // Device-independent readiness/page-change signal for the debug
-                // scenario runner (uiautomator does not expose ReadView on all
-                // devices). See tools/android/runner.py.
-                Log.i("LegadoDebug", "READER_PAGE " + text.replace("\n", " "))
-                if (text == context.getString(R.string.data_loading)) {
-                    // Locale-independent signal for the placeholder frame; the
-                    // scenario runner counts these. See tools/android/runner.py.
-                    Log.i("LegadoDebug", "READER_PAGE_PLACEHOLDER_FRAME")
-                }
-            }
+            contentDescription = pageFactory.curPage.text
         }
         if (isScroll && !isAutoPage) {
             if (relativePosition == 0) {
@@ -683,14 +653,6 @@ class ReadView(
         callBack.screenOffTimerStart()
     }
 
-    private fun updateAccessibilityPageText(text: String) {
-        if (accessibilityPageText == text) return
-        accessibilityPageText = text
-        if (isAttachedToWindow) {
-            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-        }
-    }
-
     private fun upProgress() {
         curPage.setProgress(pageFactory.curPage)
     }
@@ -709,42 +671,16 @@ class ReadView(
      */
     fun upStyle() {
         ChapterProvider.upStyle()
-        TipStyleProvider.upTipStyle()
         curPage.upStyle()
         prevPage.upStyle()
         nextPage.upStyle()
     }
 
     /**
-     * 原子应用日夜主题颜色：先废弃旧正文录制缓存，再在同一主线程任务内更新
-     * 背景、正文画笔和页眉页脚，避免新背景与旧文字位图出现在同一帧。
-     */
-    fun applyThemeColors() {
-        ChapterProvider.upThemeColors()
-        TipStyleProvider.upTipStyle()
-        invalidateTextPage()
-        ReadSessionState.updateBackground(width, height)
-        curPage.apply {
-            upThemeColors()
-            upBg()
-        }
-        prevPage.apply {
-            upThemeColors()
-            upBg()
-        }
-        nextPage.apply {
-            upThemeColors()
-            upBg()
-        }
-        pageDelegate?.postInvalidate()
-        invalidate()
-    }
-
-    /**
      * 更新背景
      */
     fun upBg() {
-        ReadSessionState.updateBackground(width, height)
+        ReadBookConfig.upBg(width, height)
         curPage.upBg()
         prevPage.upBg()
         nextPage.upBg()
@@ -778,10 +714,20 @@ class ReadView(
     }
 
     /**
-     * 当前页内 行/列 对应的章节内位置（渲染面查询，翻页推进由外层负责）
+     * 从选择位置开始朗读
      */
-    fun posByLineColumn(line: Int, column: Int): Int {
-        return curPage.textPage.getPosByLineColumn(line, column)
+    suspend fun aloudStartSelect(selectStartPos: TextPos) {
+        var pagePos = selectStartPos.relativePagePos
+        val line = selectStartPos.lineIndex
+        val column = selectStartPos.columnIndex
+        while (pagePos > 0) {
+            if (!ReadBook.moveToNextPage()) {
+                ReadBook.moveToNextChapterAwait(false)
+            }
+            pagePos--
+        }
+        val startPos = curPage.textPage.getPosByLineColumn(line, column)
+        ReadBook.readAloud(startPos = startPos)
     }
 
     /**
@@ -819,14 +765,6 @@ class ReadView(
         }
     }
 
-    /**
-     * 供 [io.legado.app.ui.book.read.page.delegate.PageDelegate] 在翻到尽头时出站——
-     * 翻页委托不持有 eventListener，经这里转发（Track D·D1）。
-     */
-    internal fun requestAutoPageStop() {
-        eventListener.onEvent(ReaderEvent.AutoPageStop)
-    }
-
     fun onScrollAnimStart() {
         autoPager.pause()
     }
@@ -855,41 +793,41 @@ class ReadView(
         upProgressThrottle.invoke()
     }
 
-    override val pageIndex: Int get() = pageSource.durPageIndex
-
     override val currentChapter: TextChapter?
         get() {
-            return if (callBack.isInitFinish) pageSource.textChapter(0) else null
+            return if (callBack.isInitFinish) ReadBook.textChapter(0) else null
         }
 
     override val nextChapter: TextChapter?
         get() {
-            return if (callBack.isInitFinish) pageSource.textChapter(1) else null
+            return if (callBack.isInitFinish) ReadBook.textChapter(1) else null
         }
 
     override val prevChapter: TextChapter?
         get() {
-            return if (callBack.isInitFinish) pageSource.textChapter(-1) else null
+            return if (callBack.isInitFinish) ReadBook.textChapter(-1) else null
         }
 
     override fun hasNextChapter(): Boolean {
-        return pageSource.durChapterIndex < pageSource.simulatedChapterSize - 1
+        return ReadBook.durChapterIndex < ReadBook.simulatedChapterSize - 1
     }
 
     override fun hasPrevChapter(): Boolean {
-        return pageSource.durChapterIndex > 0
+        return ReadBook.durChapterIndex > 0
     }
 
-    /**
-     * 与宿主的**瞬时 UI 副作用**协作面（Track D·D1）。
-     *
-     * 业务意图一律走 [ReaderEvent]；这里只留不属于业务状态、由 View 直接驱动宿主的那几项，
-     * 外加首帧放行门闩 `isInitFinish`（入站状态查询，随 D2 数据面一起处理）。
-     */
     interface CallBack {
         val isInitFinish: Boolean
+        fun showActionMenu()
         fun screenOffTimerStart()
         fun showTextActionMenu()
+        fun autoPageStop()
+        fun openChapterList()
+        fun openContentEdit()
+        fun addBookmark()
+        fun changeReplaceRuleState()
+        fun openSearchActivity(searchWord: String?)
         fun upSystemUiVisibility()
+        fun sureNewProgress(progress: BookProgress)
     }
 }

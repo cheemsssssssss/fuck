@@ -22,11 +22,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -38,10 +36,8 @@ import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.base.BaseComposeActivity
 import io.legado.app.constant.AppConst.appInfo
-import io.legado.app.domain.gateway.BackupSettingsGateway
-import io.legado.app.domain.gateway.MangaSettingsGateway
-import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.help.book.BookHelp
+import io.legado.app.help.config.AppConfig
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.help.storage.Backup
@@ -51,22 +47,20 @@ import io.legado.app.service.WebService
 import io.legado.app.ui.about.CrashLogsDialog
 import io.legado.app.ui.about.UpdateDialog
 import io.legado.app.ui.book.read.ReadBookInputHandler
-import io.legado.app.ui.book.read.ReadBookRouteHost
 import io.legado.app.ui.book.read.page.entities.PageDirection
-import io.legado.app.ui.theme.LocalAppUiConfiguration
+import io.legado.app.ui.config.otherConfig.OtherConfig
+import io.legado.app.ui.config.themeConfig.ThemeConfig
 import io.legado.app.ui.welcome.WelcomeActivity
 import io.legado.app.ui.widget.dialog.TextDialog
+import io.legado.app.ui.widget.dialog.VariableDialog
 import io.legado.app.utils.LogUtils
 import io.legado.app.utils.showDialogFragment
 import io.legado.app.utils.startActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -74,7 +68,7 @@ import kotlin.coroutines.suspendCoroutine
 /**
  * 主界面
  */
-open class MainActivity : BaseComposeActivity() {
+open class MainActivity : BaseComposeActivity(), VariableDialog.Callback {
 
     companion object {
         private const val KEY_RESTORE_READ_ROUTE = "restoreReadRoute"
@@ -91,30 +85,6 @@ open class MainActivity : BaseComposeActivity() {
             MainIntent.createLauncherIntent(context)
 
         fun createHomeIntent(context: Context): Intent = MainIntent.createHomeIntent(context)
-        fun createSourceLoginIntent(
-            context: Context,
-            type: io.legado.app.ui.login.SourceLoginType,
-            sourceKey: String? = null,
-            bookUrl: String? = null,
-        ): Intent = MainIntent.createSourceLoginIntent(context, type, sourceKey, bookUrl)
-
-        fun createBookSourceManageIntent(context: Context) =
-            MainIntent.createBookSourceManageIntent(context)
-
-        fun createBookSourceEditIntent(context: Context, sourceUrl: String? = null) =
-            MainIntent.createBookSourceEditIntent(context, sourceUrl)
-
-        fun createRssSourceManageIntent(context: Context) =
-            MainIntent.createRssSourceManageIntent(context)
-
-        fun createRssSourceEditIntent(context: Context, sourceUrl: String? = null) =
-            MainIntent.createRssSourceEditIntent(context, sourceUrl)
-
-        fun createBookSourceDebugIntent(context: Context, sourceUrl: String?) =
-            MainIntent.createBookSourceDebugIntent(context, sourceUrl)
-
-        fun createRssSourceDebugIntent(context: Context, sourceUrl: String?) =
-            MainIntent.createRssSourceDebugIntent(context, sourceUrl)
         fun createIntent(context: Context, configTag: String? = null): Intent =
             MainIntent.createIntent(context, configTag)
 
@@ -172,44 +142,6 @@ open class MainActivity : BaseComposeActivity() {
         ): Intent =
             MainIntent.createBookInfoIntent(context, name, author, bookUrl, origin, coverPath)
 
-        fun createBookCharacterDetailIntent(
-            context: Context,
-            bookUrl: String,
-            characterId: String? = null,
-        ): Intent = MainIntent.createBookCharacterDetailIntent(context, bookUrl, characterId)
-
-        fun createBookCharacterNetworkIntent(
-            context: Context,
-            bookUrl: String,
-        ): Intent = MainIntent.createBookCharacterNetworkIntent(context, bookUrl)
-
-        fun createBookKnowledgeListIntent(
-            context: Context,
-            bookUrl: String,
-        ): Intent = MainIntent.createBookKnowledgeListIntent(context, bookUrl)
-
-        fun createBookCharacterListIntent(
-            context: Context,
-            bookUrl: String,
-        ): Intent = MainIntent.createBookCharacterListIntent(context, bookUrl)
-
-        fun createBookKnowledgeDetailIntent(
-            context: Context,
-            bookUrl: String,
-            entryId: String? = null,
-        ): Intent = MainIntent.createBookKnowledgeDetailIntent(context, bookUrl, entryId)
-
-        fun createBookEventListIntent(
-            context: Context,
-            bookUrl: String,
-        ): Intent = MainIntent.createBookEventListIntent(context, bookUrl)
-
-        fun createBookEventDetailIntent(
-            context: Context,
-            bookUrl: String,
-            eventId: String? = null,
-        ): Intent = MainIntent.createBookEventDetailIntent(context, bookUrl, eventId)
-
         fun createExploreShowIntent(
             context: Context,
             exploreName: String? = null,
@@ -219,10 +151,8 @@ open class MainActivity : BaseComposeActivity() {
     }
 
     private val viewModel by viewModel<MainViewModel>()
-    private val otherSettingsGateway by inject<OtherSettingsGateway>()
-    private val mangaSettingsGateway by inject<MangaSettingsGateway>()
-    private val backupSettingsGateway by inject<BackupSettingsGateway>()
     private val routeEvents = MutableSharedFlow<NavKey>(extraBufferCapacity = 1)
+    private var bookInfoVariableSetter: ((String, String?) -> Unit)? = null
     private var shouldApplyDefaultToRead = true
     private var restoredReadBookRoute: MainRouteReadBook? = null
     private var latestBackStack: List<NavKey> = emptyList()
@@ -237,11 +167,11 @@ open class MainActivity : BaseComposeActivity() {
 
         if (checkStartupRoute()) return
         val shouldAutoCheckUpdate = startupUpdateCheckGate.consume(
-            otherSettingsGateway.currentSettings.autoCheckUpdateOnStart
+            OtherConfig.autoCheckUpdateOnStart
         )
 
         // 智能自启：如果上次是手动开启状态（web_service_auto 为 true），则自启
-        if (otherSettingsGateway.currentSettings.webServiceAutoStart) {
+        if (AppConfig.webServiceAutoStart) {
             WebService.startForeground(this)
         }
 
@@ -254,9 +184,10 @@ open class MainActivity : BaseComposeActivity() {
             backupSync()
             //自动更新书籍
             val isAutoRefreshedBook = savedInstanceState?.getBoolean("isAutoRefreshedBook") ?: false
-            if (otherSettingsGateway.currentSettings.autoRefresh && !isAutoRefreshedBook) {
+            if (AppConfig.autoRefreshBook && !isAutoRefreshedBook) {
                 viewModel.upAllBookToc()
             }
+            viewModel.postLoad()
             if (shouldAutoCheckUpdate) {
                 checkUpdateOnStart()
             }
@@ -275,19 +206,7 @@ open class MainActivity : BaseComposeActivity() {
     override fun Content() {
         val orientation = resources.configuration.orientation
         val smallestWidthDp = resources.configuration.smallestScreenWidthDp
-        val configuration = LocalAppUiConfiguration.current
-        val tabletInterface = configuration.appShell.tabletInterface
-        val defaultToReadFlow = remember(otherSettingsGateway) {
-            otherSettingsGateway.settings
-                .map { it.defaultToRead }
-                .distinctUntilChanged()
-        }
-        val defaultToRead by defaultToReadFlow.collectAsStateWithLifecycle(
-            otherSettingsGateway.currentSettings.defaultToRead,
-        )
-        val mangaSettings by mangaSettingsGateway.settings.collectAsStateWithLifecycle(
-            mangaSettingsGateway.currentSettings,
-        )
+        val tabletInterface = ThemeConfig.tabletInterface
 
         val useRail = when (tabletInterface) {
             "always" -> true
@@ -297,20 +216,15 @@ open class MainActivity : BaseComposeActivity() {
             else -> false
         }
 
-        val startRoutes = remember(defaultToRead) {
+        val startRoutes = remember {
             val resolved = MainNavigator.resolveStartRoute(intent)
             val hasExplicitStartRoute = intent?.hasExplicitStartRoute() == true
             when {
                 !hasExplicitStartRoute && restoredReadBookRoute != null -> {
                     arrayOf(MainRouteHome, restoredReadBookRoute!!)
                 }
-                shouldApplyDefaultToRead &&
-                        defaultToRead &&
-                        resolved == MainRouteHome -> {
+                shouldApplyDefaultToRead && OtherConfig.defaultToRead && resolved == MainRouteHome -> {
                     arrayOf(MainRouteHome, MainRouteReadBook())
-                }
-                resolved is MainRouteSourceLogin -> {
-                    arrayOf(MainRouteHome, resolved)
                 }
                 else -> {
                     arrayOf(resolved)
@@ -345,10 +259,7 @@ open class MainActivity : BaseComposeActivity() {
                     rememberSaveableStateHolderNavEntryDecorator(),
                     rememberViewModelStoreNavEntryDecorator(),
                 ),
-                sceneStrategies = listOf(
-                    ModalOverlaySceneStrategy(),
-                    SinglePaneSceneStrategy(),
-                ),
+                sceneStrategies = listOf(SinglePaneSceneStrategy()),
                 transitionSpec = {
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
@@ -398,8 +309,6 @@ open class MainActivity : BaseComposeActivity() {
                 onBack = { MainNavigator.navigateBack(this@MainActivity, backStack) },
                 entryProvider = mainEntryProvider(
                     backStack = backStack,
-                    configuration = configuration,
-                    showMangaUi = mangaSettings.showMangaUi,
                     useRail = useRail,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     onNavigateToRoute = { route ->
@@ -409,11 +318,10 @@ open class MainActivity : BaseComposeActivity() {
                         )
                     },
                     onNavigateBack = { MainNavigator.navigateBack(this@MainActivity, backStack) },
+                    onRegisterVariableSetter = { setter -> bookInfoVariableSetter = setter }
                 )
             )
-            BackHandler(
-                enabled = !configuration.appShell.predictiveBackEnabled
-            ) {
+            BackHandler(enabled = !AppConfig.isPredictiveBackEnabled) {
                 MainNavigator.navigateBack(this@MainActivity, backStack)
             }
         }
@@ -497,7 +405,7 @@ open class MainActivity : BaseComposeActivity() {
      * 备份同步
      */
     private fun backupSync() {
-        if (!backupSettingsGateway.currentSettings.autoCheckNewBackup) {
+        if (!AppConfig.autoCheckNewBackup) {
             return
         }
         lifecycleScope.launch {
@@ -522,7 +430,7 @@ open class MainActivity : BaseComposeActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (otherSettingsGateway.currentSettings.autoRefresh) {
+        if (AppConfig.autoRefreshBook) {
             outState.putBoolean("isAutoRefreshedBook", true)
         }
         val readRoute = latestBackStack.lastOrNull() as? MainRouteReadBook
@@ -596,15 +504,6 @@ open class MainActivity : BaseComposeActivity() {
         return super.onKeyUp(keyCode, event)
     }
 
-    override fun setupSystemBar() {
-        val host = activeReadBookInputHandler as? ReadBookRouteHost
-        if (host != null) {
-            host.upSystemUiVisibility()
-        } else {
-            super.setupSystemBar()
-        }
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         Coroutine.async {
@@ -615,6 +514,9 @@ open class MainActivity : BaseComposeActivity() {
         }
     }
 
+    override fun setVariable(key: String, variable: String?) {
+        bookInfoVariableSetter?.invoke(key, variable)
+    }
 
 }
 

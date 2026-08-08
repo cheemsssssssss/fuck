@@ -45,8 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -95,7 +93,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(FlowPreview::class, ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
-fun SearchRouteScreen(
+fun SearchScreen(
     viewModel: SearchViewModel,
     onBack: () -> Unit,
     onOpenBookInfo: (name: String, author: String, bookUrl: String, origin: String?, coverPath: String?, sharedCoverKey: String?) -> Unit,
@@ -105,6 +103,80 @@ fun SearchRouteScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchLayoutMode by viewModel.searchLayoutMode.collectAsStateWithLifecycle()
+    val isSourceGroupedMode = searchLayoutMode == 1
+    var previewBook by remember { mutableStateOf<SearchBook?>(null) }
+    var previewSharedCoverKey by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val groupedListState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var queryInput by rememberSaveable { mutableStateOf(state.query) }
+    var ignoreNextDebouncedQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var keepResultsPinnedToTop by rememberSaveable { mutableStateOf(true) }
+    val showSuggestionPanel = state.showSuggestions
+    val latestQuery by rememberUpdatedState(state.query)
+    val scrollBehavior = if (ThemeResolver.isMiuixEngine(LegadoTheme.composeEngine)) {
+        GlassTopAppBarDefaults.defaultScrollBehavior()
+    } else {
+        M3GlassScrollBehavior(TopAppBarDefaults.enterAlwaysScrollBehavior())
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val totalCount = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            totalCount > 0 && lastVisible >= totalCount - 3
+        }
+    }
+
+    val shouldLoadMoreGrouped by remember {
+        derivedStateOf {
+            val totalCount = groupedListState.layoutInfo.totalItemsCount
+            val lastVisible = groupedListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            totalCount > 0 && lastVisible >= totalCount - 3
+        }
+    }
+
+    LaunchedEffect(state.query) {
+        if (state.query != queryInput) {
+            queryInput = state.query
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { queryInput }
+            .distinctUntilChanged()
+            .debounce(200)
+            .collect { newQuery ->
+                if (ignoreNextDebouncedQuery == newQuery) {
+                    ignoreNextDebouncedQuery = null
+                    return@collect
+                }
+                if (newQuery != latestQuery) {
+                    viewModel.onIntent(SearchIntent.UpdateQuery(newQuery))
+                }
+            }
+    }
+
+    LaunchedEffect(
+        shouldLoadMore,
+        shouldLoadMoreGrouped,
+        state.isSearching,
+        state.hasMore,
+        state.isManualStop,
+        state.showSuggestions,
+        isSourceGroupedMode,
+    ) {
+        val readyToLoad = !state.isSearching &&
+            state.hasMore &&
+            !state.isManualStop &&
+            !state.showSuggestions
+        val nearEnd = if (isSourceGroupedMode) shouldLoadMoreGrouped else shouldLoadMore
+        if (readyToLoad && nearEnd) {
+            viewModel.onIntent(SearchIntent.LoadMore)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
@@ -125,93 +197,12 @@ fun SearchRouteScreen(
         }
     }
 
-    SearchScreen(
-        state = state,
-        onIntent = viewModel::onIntent,
-        onBack = onBack,
-        sharedTransitionScope = sharedTransitionScope,
-        animatedVisibilityScope = animatedVisibilityScope,
-    )
-}
-
-@OptIn(FlowPreview::class, ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
-@Composable
-fun SearchScreen(
-    state: SearchUiState,
-    onIntent: (SearchIntent) -> Unit,
-    onBack: () -> Unit,
-    sharedTransitionScope: SharedTransitionScope? = null,
-    animatedVisibilityScope: AnimatedVisibilityScope? = null,
-) {
-    val searchLayoutMode = state.layoutMode
-    val isSourceGroupedMode = searchLayoutMode == 1
-    var previewBook by remember { mutableStateOf<SearchBook?>(null) }
-    var previewSharedCoverKey by remember { mutableStateOf<String?>(null) }
-    val listState = rememberLazyListState()
-    val groupedListState = rememberLazyListState()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    var queryInput by rememberSaveable { mutableStateOf(state.query) }
-    var ignoreNextDebouncedQuery by rememberSaveable { mutableStateOf<String?>(null) }
-    var keepResultsPinnedToTop by rememberSaveable { mutableStateOf(true) }
-    val showSuggestionPanel = state.showSuggestions
-    val latestQuery by rememberUpdatedState(state.query)
-    val scrollBehavior = if (ThemeResolver.isMiuixEngine(LegadoTheme.composeEngine)) {
-        GlassTopAppBarDefaults.defaultScrollBehavior()
-    } else {
-        M3GlassScrollBehavior(TopAppBarDefaults.enterAlwaysScrollBehavior())
-    }
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val totalCount = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            totalCount > 0 && lastVisible >= totalCount - 3
-        }
-    }
-    val shouldLoadMoreGrouped by remember {
-        derivedStateOf {
-            val totalCount = groupedListState.layoutInfo.totalItemsCount
-            val lastVisible = groupedListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            totalCount > 0 && lastVisible >= totalCount - 3
-        }
-    }
-    LaunchedEffect(state.query) {
-        if (state.query != queryInput) queryInput = state.query
-    }
-    LaunchedEffect(Unit) {
-        snapshotFlow { queryInput }
-            .distinctUntilChanged()
-            .debounce(200)
-            .collect { newQuery ->
-                if (ignoreNextDebouncedQuery == newQuery) {
-                    ignoreNextDebouncedQuery = null
-                    return@collect
-                }
-                if (newQuery != latestQuery) onIntent(SearchIntent.UpdateQuery(newQuery))
-            }
-    }
-    LaunchedEffect(
-        shouldLoadMore,
-        shouldLoadMoreGrouped,
-        state.isSearching,
-        state.hasMore,
-        state.isManualStop,
-        state.showSuggestions,
-        isSourceGroupedMode,
-    ) {
-        val readyToLoad = !state.isSearching && state.hasMore &&
-            !state.isManualStop && !state.showSuggestions
-        val nearEnd = if (isSourceGroupedMode) shouldLoadMoreGrouped else shouldLoadMore
-        if (readyToLoad && nearEnd) onIntent(SearchIntent.LoadMore)
-    }
-
     // Activity lifecycle (e.g., Home button, switching apps)
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> onIntent(SearchIntent.ResumeEngine)
-                Lifecycle.Event.ON_PAUSE -> onIntent(SearchIntent.PauseEngine)
+                Lifecycle.Event.ON_RESUME -> viewModel.onIntent(SearchIntent.ResumeEngine)
+                Lifecycle.Event.ON_PAUSE -> viewModel.onIntent(SearchIntent.PauseEngine)
                 else -> Unit
             }
         }
@@ -222,23 +213,23 @@ fun SearchScreen(
     }
 
     // Composition lifecycle (e.g., navigating to BookInfo and back)
-    DisposableEffect(Unit) {
+    DisposableEffect(viewModel) {
         onDispose {
-            onIntent(SearchIntent.PauseEngine)
+            viewModel.onIntent(SearchIntent.PauseEngine)
         }
     }
 
-    LaunchedEffect(Unit) {
-        onIntent(SearchIntent.ResumeEngine)
+    LaunchedEffect(viewModel) {
+        viewModel.onIntent(SearchIntent.ResumeEngine)
     }
 
     // Save scroll position before composable leaves composition (e.g., navigating to BookInfo)
-    DisposableEffect(Unit) {
+    DisposableEffect(viewModel) {
         onDispose {
             val first = listState.firstVisibleItemIndex
             val offset = listState.firstVisibleItemScrollOffset
             if (first > 0 || offset > 0) {
-                onIntent(SearchIntent.SaveScrollState(first, offset))
+                viewModel.onIntent(SearchIntent.SaveScrollState(first, offset))
             }
         }
     }
@@ -249,7 +240,7 @@ fun SearchScreen(
         val off = state.savedScrollOffset
         if (idx > 0 || off > 0) {
             listState.scrollToItem(idx, off)
-            onIntent(SearchIntent.SaveScrollState(0, 0))
+            viewModel.onIntent(SearchIntent.SaveScrollState(0, 0))
         }
     }
 
@@ -290,9 +281,9 @@ fun SearchScreen(
             ignoreNextDebouncedQuery = normalized
             queryInput = normalized
             if (normalized != state.query) {
-                onIntent(SearchIntent.UpdateQuery(normalized))
+                viewModel.onIntent(SearchIntent.UpdateQuery(normalized))
             }
-            onIntent(SearchIntent.SubmitSearch)
+            viewModel.onIntent(SearchIntent.SubmitSearch)
         }
     }
 
@@ -320,9 +311,7 @@ fun SearchScreen(
                         TopBarAnimatedActionButton(
                             checked = isSourceGroupedMode || state.selectedSourceTypes.isNotEmpty(),
                             onCheckedChange = {
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                onIntent(SearchIntent.SetSettingsSheetVisible(true))
+                                viewModel.onIntent(SearchIntent.SetSettingsSheetVisible(true))
                             },
                             iconChecked = AppIcons.Settings,
                             iconUnchecked = AppIcons.Settings,
@@ -333,7 +322,7 @@ fun SearchScreen(
                             checked = state.matchMode == MatchMode.EXACT,
                             onCheckedChange = {
                                 val newMode = if (state.matchMode == MatchMode.EXACT) MatchMode.DEFAULT else MatchMode.EXACT
-                                onIntent(SearchIntent.SetMatchMode(newMode))
+                                viewModel.onIntent(SearchIntent.SetMatchMode(newMode))
                             },
                             iconChecked = AppIcons.PrecisionSearch,
                             iconUnchecked = AppIcons.UnPrecisionSearch,
@@ -343,9 +332,7 @@ fun SearchScreen(
                         TopBarAnimatedActionButton(
                             checked = !state.isAllScope,
                             onCheckedChange = {
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                                onIntent(SearchIntent.SetScopeSheetVisible(true))
+                                viewModel.onIntent(SearchIntent.SetScopeSheetVisible(true))
                             },
                             iconChecked = AppIcons.Filter,
                             iconUnchecked = AppIcons.Filter,
@@ -373,7 +360,7 @@ fun SearchScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp),
                                     onClick = {
                                         queryInput = ""
-                                        onIntent(SearchIntent.UpdateQuery(""))
+                                        viewModel.onIntent(SearchIntent.UpdateQuery(""))
                                     },
                                     icon = AppIcons.Close,
                                     contentDescription = stringResource(R.string.clear)
@@ -390,9 +377,9 @@ fun SearchScreen(
                 AppFloatingActionButton(
                     onClick = {
                         if (state.isSearching) {
-                            onIntent(SearchIntent.StopSearch)
+                            viewModel.onIntent(SearchIntent.StopSearch)
                         } else {
-                            onIntent(SearchIntent.LoadMore)
+                            viewModel.onIntent(SearchIntent.LoadMore)
                         }
                     },
                     icon = if (state.isSearching) Icons.Default.Stop else Icons.Default.PlayArrow,
@@ -416,14 +403,14 @@ fun SearchScreen(
                         state = state,
                         onUseHistory = { keyword ->
                             queryInput = keyword
-                            onIntent(SearchIntent.UseHistoryKeyword(keyword))
+                            viewModel.onIntent(SearchIntent.UseHistoryKeyword(keyword))
                         },
-                        onDeleteHistory = { onIntent(SearchIntent.DeleteHistory(it)) },
+                        onDeleteHistory = { viewModel.onIntent(SearchIntent.DeleteHistory(it)) },
                         onOpenBook = {
-                            onIntent(SearchIntent.OpenBookshelfBook(it))
+                            viewModel.onIntent(SearchIntent.OpenBookshelfBook(it))
                         },
                         onClearHistory = {
-                            onIntent(SearchIntent.SetClearHistoryDialogVisible(true))
+                            viewModel.onIntent(SearchIntent.SetClearHistoryDialogVisible(true))
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -442,7 +429,7 @@ fun SearchScreen(
                                         hasMore = state.hasMore,
                                         hasResult = false,
                                         committedQuery = state.committedQuery,
-                                        onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                        onLoadMore = { viewModel.onIntent(SearchIntent.LoadMore) },
                                     )
                                 }
                             }
@@ -483,7 +470,7 @@ fun SearchScreen(
                                                     sourceName = group.sourceName,
                                                     items = group.items,
                                                     onClickBook = { book, coverKey ->
-                                                        onIntent(
+                                                        viewModel.onIntent(
                                                             SearchIntent.OpenSearchBook(
                                                                 book,
                                                                 coverKey
@@ -495,7 +482,7 @@ fun SearchScreen(
                                                         previewSharedCoverKey = coverKey
                                                     },
                                                     onViewAll = {
-                                                        onIntent(
+                                                        viewModel.onIntent(
                                                             SearchIntent.ExpandSource(
                                                                 group.origin,
                                                                 group.sourceName
@@ -515,7 +502,7 @@ fun SearchScreen(
                                                 hasMore = state.hasMore,
                                                 hasResult = true,
                                                 committedQuery = state.committedQuery,
-                                                onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                                onLoadMore = { viewModel.onIntent(SearchIntent.LoadMore) },
                                             )
                                         }
                                     }
@@ -541,7 +528,7 @@ fun SearchScreen(
                                                 book = item.book,
                                                 shelfState = item.shelfState,
                                                 onClick = {
-                                                    onIntent(
+                                                    viewModel.onIntent(
                                                         SearchIntent.OpenSearchBook(
                                                             item.book,
                                                             sharedCoverKey
@@ -565,7 +552,7 @@ fun SearchScreen(
                                                 hasMore = state.hasMore,
                                                 hasResult = true,
                                                 committedQuery = state.committedQuery,
-                                                onLoadMore = { onIntent(SearchIntent.LoadMore) },
+                                                onLoadMore = { viewModel.onIntent(SearchIntent.LoadMore) },
                                             )
                                         }
                                     }
@@ -612,22 +599,22 @@ fun SearchScreen(
     AppAlertDialog(
         show = state.showClearHistoryDialog,
         onDismissRequest = {
-            onIntent(SearchIntent.SetClearHistoryDialogVisible(false))
+            viewModel.onIntent(SearchIntent.SetClearHistoryDialogVisible(false))
         },
         title = stringResource(R.string.draw),
         text = stringResource(R.string.sure_clear_search_history),
         confirmText = stringResource(R.string.ok),
-        onConfirm = { onIntent(SearchIntent.ConfirmClearHistory) },
+        onConfirm = { viewModel.onIntent(SearchIntent.ConfirmClearHistory) },
         dismissText = stringResource(R.string.cancel),
         onDismiss = {
-            onIntent(SearchIntent.SetClearHistoryDialogVisible(false))
+            viewModel.onIntent(SearchIntent.SetClearHistoryDialogVisible(false))
         },
     )
 
     AppAlertDialog(
         data = state.emptyScopeAction,
         onDismissRequest = {
-            onIntent(SearchIntent.DismissEmptyScopeAction)
+            viewModel.onIntent(SearchIntent.DismissEmptyScopeAction)
         },
         title = stringResource(R.string.draw),
         textProvider = {
@@ -638,26 +625,26 @@ fun SearchScreen(
             }
         },
         confirmText = stringResource(R.string.ok),
-        onConfirm = { onIntent(SearchIntent.ConfirmEmptyScopeAction) },
+        onConfirm = { viewModel.onIntent(SearchIntent.ConfirmEmptyScopeAction) },
         dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(SearchIntent.DismissEmptyScopeAction) },
+        onDismiss = { viewModel.onIntent(SearchIntent.DismissEmptyScopeAction) },
     )
 
     ScopeSelectSheet(
         show = state.showScopeSheet,
-        onDismissRequest = { onIntent(SearchIntent.SetScopeSheetVisible(false)) },
+        onDismissRequest = { viewModel.onIntent(SearchIntent.SetScopeSheetVisible(false)) },
         isAll = state.isAllScope,
-        onSelectAll = { onIntent(SearchIntent.SelectAllScope) },
+        onSelectAll = { viewModel.onIntent(SearchIntent.SelectAllScope) },
         groups = state.enabledGroups,
         selectedGroups = state.scopeDisplayNames,
-        onToggleGroup = { onIntent(SearchIntent.ToggleScopeGroup(it)) },
+        onToggleGroup = { viewModel.onIntent(SearchIntent.ToggleScopeGroup(it)) },
         sources = state.enabledSources,
         selectedSources = state.selectedScopeSourceUrls,
-        onToggleSource = { onIntent(SearchIntent.ToggleScopeSource(it)) },
+        onToggleSource = { viewModel.onIntent(SearchIntent.ToggleScopeSource(it)) },
         isSourceScope = state.isSourceScope,
-        onConfirm = { onIntent(SearchIntent.OpenSourceManage) },
+        onConfirm = { viewModel.onIntent(SearchIntent.OpenSourceManage) },
         onApplyScope = { selection ->
-            onIntent(
+            viewModel.onIntent(
                 SearchIntent.ApplyScopeSelection(
                     groupNames = selection.groupNames,
                     sources = selection.sources,
@@ -669,7 +656,7 @@ fun SearchScreen(
 
     AppModalBottomSheet(
         show = state.showSettingsSheet,
-        onDismissRequest = { onIntent(SearchIntent.SetSettingsSheetVisible(false)) },
+        onDismissRequest = { viewModel.onIntent(SearchIntent.SetSettingsSheetVisible(false)) },
         title = stringResource(R.string.setting),
     ) {
         Column(
@@ -686,7 +673,7 @@ fun SearchScreen(
                 imageVector = if (isSourceGroupedMode) Icons.Default.GridView else Icons.AutoMirrored.Outlined.FormatListBulleted,
                 onValueChange = { newValue ->
                     if (newValue.toInt() != searchLayoutMode) {
-                        onIntent(SearchIntent.SetLayoutMode(newValue.toInt()))
+                        viewModel.toggleSearchLayout()
                     }
                 }
             )
@@ -716,7 +703,7 @@ fun SearchScreen(
                     onToggleSelection = {
                         if (state.selectedSourceTypes.isNotEmpty()) {
                             state.selectedSourceTypes.forEach {
-                                onIntent(SearchIntent.ToggleSourceType(it))
+                                viewModel.onIntent(SearchIntent.ToggleSourceType(it))
                             }
                         }
                     }
@@ -733,7 +720,7 @@ fun SearchScreen(
                         containerColor = LegadoTheme.colorScheme.onSheetContent,
                         inSelectionMode = true,
                         onToggleSelection = {
-                            onIntent(SearchIntent.ToggleSourceType(type))
+                            viewModel.onIntent(SearchIntent.ToggleSourceType(type))
                         }
                     )
                 }
@@ -756,10 +743,10 @@ fun SearchScreen(
         onDismissRequest = { previewBook = null },
         onOpenDetail = { book, sharedCoverKey ->
             previewBook = null
-            onIntent(SearchIntent.OpenSearchBook(book, sharedCoverKey))
+            viewModel.onIntent(SearchIntent.OpenSearchBook(book, sharedCoverKey))
         },
         onAddToShelf = { book ->
-            onIntent(SearchIntent.AddToShelf(book))
+            viewModel.onAddToShelf(book)
         },
     )
 
@@ -772,13 +759,13 @@ fun SearchScreen(
         errorMsg = state.expandedSourceError,
         savedScrollIndex = state.expandedSourceSavedScrollIndex,
         savedScrollOffset = state.expandedSourceSavedScrollOffset,
-        onDismiss = { onIntent(SearchIntent.DismissExpandedSource) },
-        onLoadMore = { onIntent(SearchIntent.LoadMoreExpandedSource) },
+        onDismiss = { viewModel.onIntent(SearchIntent.DismissExpandedSource) },
+        onLoadMore = { viewModel.onIntent(SearchIntent.LoadMoreExpandedSource) },
         onSaveScrollState = { index, offset ->
-            onIntent(SearchIntent.SaveExpandedSourceScrollState(index, offset))
+            viewModel.onIntent(SearchIntent.SaveExpandedSourceScrollState(index, offset))
         },
         onBookClick = { book, coverKey ->
-            onIntent(SearchIntent.OpenExpandedSourceBook(book, coverKey))
+            viewModel.onIntent(SearchIntent.OpenExpandedSourceBook(book, coverKey))
         },
         onBookLongClick = { book, coverKey ->
             previewBook = book

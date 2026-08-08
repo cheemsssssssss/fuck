@@ -38,18 +38,17 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ReadStyleContent(
-    onOpenTypographyConfig: () -> Unit,
-    onOpenInformationConfig: () -> Unit,
     onOpenPaddingConfig: () -> Unit,
+    onOpenHeaderFooterConfig: () -> Unit,
     onOpenMoreConfig: () -> Unit,
     onOpenBgTextConfig: (Int) -> Unit,
+    onOpenTextTitle: () -> Unit,
     onOpenFontSelect: () -> Unit,
     onToggleDayNight: () -> Unit,
     onPageChanged: (Int) -> Unit = {},
     readMenuCustomIcons: Map<String, String> = emptyMap(),
     bottomBarButtons: List<ReadBookButtonConfigItem> = emptyList(),
     preferences: ReadPreferences,
-    eyeProtectionEnabled: Boolean,
     modifier: Modifier = Modifier,
     onIntent: (ReadBookIntent) -> Unit,
     styleConfig: ReadBookStyleConfig = ReadBookStyleConfig(),
@@ -95,9 +94,8 @@ fun ReadStyleContent(
                 when (page) {
                     0 -> GlobalThemePage(
                         onToggleDayNight = onToggleDayNight,
-                        eyeProtectionEnabled = eyeProtectionEnabled,
                         onOpenBgTextConfig = onOpenBgTextConfig,
-                        onOpenTypographyConfig = onOpenTypographyConfig,
+                        onOpenTextTitle = onOpenTextTitle,
                         onOpenPaddingConfig = onOpenPaddingConfig,
                         onShareLayoutChange = { shareLayout ->
                             onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.ShareLayout(shareLayout)))
@@ -108,12 +106,10 @@ fun ReadStyleContent(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         onIntent = onIntent,
                         styleConfig = styleConfig,
-                        preferences = preferences,
                     )
 
                     1 -> SystemMenuPage(
                         preferences = preferences,
-                        styleConfig = styleConfig,
                         customIcons = readMenuCustomIcons,
                         bottomBarButtons = bottomBarButtons,
                         onIntent = onIntent,
@@ -125,7 +121,7 @@ fun ReadStyleContent(
         val tabTitles = listOf(
             stringResource(R.string.read_config_global_theme),
             stringResource(R.string.read_config_menu_system),
-            stringResource(R.string.information),
+            stringResource(R.string.header_footer),
             stringResource(R.string.more_setting),
         )
         CardTabRow(
@@ -141,7 +137,7 @@ fun ReadStyleContent(
                             )
                         }
                     }
-                    2 -> onOpenInformationConfig()
+                    2 -> onOpenHeaderFooterConfig()
                     3 -> onOpenMoreConfig()
                 }
             },

@@ -77,14 +77,14 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import io.legado.app.R
-import io.legado.app.ui.main.bookshelf.BookShelfItem
-import io.legado.app.ui.main.bookshelf.BookshelfRouteScreen
+import io.legado.app.ui.config.themeConfig.ThemeConfig
+import io.legado.app.ui.main.bookshelf.BookshelfScreen
 import io.legado.app.ui.main.bookshelf.BookshelfViewModel
-import io.legado.app.ui.main.explore.ExploreRouteScreen
+import io.legado.app.ui.main.explore.ExploreScreen
 import io.legado.app.ui.main.home.HomeRouteScreen
-import io.legado.app.ui.main.my.MyRouteScreen
+import io.legado.app.ui.main.my.MyScreen
 import io.legado.app.ui.main.my.PrefClickEvent
-import io.legado.app.ui.main.rss.RssRouteScreen
+import io.legado.app.ui.main.rss.RssScreen
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.ThemeResolver
 import io.legado.app.ui.widget.components.AppScaffold
@@ -121,27 +121,18 @@ import top.yukonga.miuix.kmp.basic.NavigationRailItem as MiuixNavigationRailItem
 )
 @Composable
 fun MainScreen(
-    mainUiState: MainUiState,
-    onIntent: (MainUiIntent) -> Unit,
-    effects: kotlinx.coroutines.flow.Flow<MainEffect>,
+    viewModel: MainViewModel = koinViewModel(),
     useRail: Boolean,
     onOpenSettings: () -> Unit,
     onNavigateToChat: () -> Unit,
     onNavigateToSearch: (String?) -> Unit,
-    onNavigateToScopedSearch: (String) -> Unit,
     onNavigateToRemoteImport: () -> Unit,
     onNavigateToLocalImport: () -> Unit,
     onNavigateToCache: (Long) -> Unit,
     onNavigateToBookCacheManage: () -> Unit,
-    onOpenBookshelfBook: (BookShelfItem) -> Unit,
     onNavigateToBackupSettings: () -> Unit,
     onNavigateToBookInfo: (name: String, author: String, bookUrl: String, origin: String?, coverPath: String?, sharedCoverKey: String?) -> Unit,
     onNavigateToExploreShow: (title: String?, sourceUrl: String, exploreUrl: String?) -> Unit,
-    onNavigateToSourceLogin: (type: io.legado.app.ui.login.SourceLoginType, sourceUrl: String) -> Unit,
-    onNavigateToBookSourceManage: () -> Unit,
-    onNavigateToBookSourceEdit: (String?) -> Unit,
-    onNavigateToRssSourceManage: () -> Unit,
-    onNavigateToRssSourceEdit: (String?) -> Unit,
     onNavigateToRssSort: (sourceUrl: String, sortUrl: String?, key: String?) -> Unit,
     onNavigateToRssRead: (
         title: String?,
@@ -161,10 +152,11 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val mainUiState by viewModel.uiState.collectAsStateWithLifecycle()
     val defaultHelpTitle = stringResource(R.string.help)
 
-    LaunchedEffect(effects, context) {
-        effects.collectLatest { effect ->
+    LaunchedEffect(viewModel, context) {
+        viewModel.effects.collectLatest { effect ->
             when (effect) {
                 is MainEffect.OpenUrl -> {
                     context.startActivity(
@@ -200,13 +192,8 @@ fun MainScreen(
     }
 
     val hazeState = remember { HazeState() }
-    val customSecondaryColor = if (LegadoTheme.isDark) {
-        mainUiState.secondaryThemeColorNight.takeIf { it != 0 }
-            ?: mainUiState.secondaryThemeColor
-    } else {
-        mainUiState.secondaryThemeColor
-    }
-    val floatingBarSurfaceColor = if (mainUiState.deepPersonalizationActive && customSecondaryColor != 0) {
+    val customSecondaryColor = ThemeConfig.customThemeColors(LegadoTheme.isDark).secondary
+    val floatingBarSurfaceColor = if (ThemeConfig.isDeepPersonalizationActive && customSecondaryColor != 0) {
         Color(customSecondaryColor)
     } else {
         LegadoTheme.colorScheme.surface
@@ -229,11 +216,20 @@ fun MainScreen(
         orientation = Orientation.Horizontal,
     )
     var bookshelfScrollToTopRequest by remember { mutableLongStateOf(0L) }
+    var homeOverflowMenuRequest by remember { mutableLongStateOf(0L) }
     fun requestBookshelfScrollToTop() {
         bookshelfScrollToTopRequest++
     }
 
     fun handleMainDestinationClick(index: Int, destination: MainDestination) {
+        if (
+            destination == MainDestination.Home &&
+            pagerState.currentPage == index &&
+            pagerState.targetPage == index
+        ) {
+            homeOverflowMenuRequest++
+            return
+        }
         if (
             destination == MainDestination.Bookshelf &&
             pagerState.currentPage == index &&
@@ -279,7 +275,7 @@ fun MainScreen(
                     }
                 )
                 LaunchedEffect(miuixNavState.currentValue) {
-                    onIntent(MainUiIntent.SetNavigationRailExpanded(miuixNavState.isExpanded))
+                    viewModel.setNavExtended(miuixNavState.isExpanded)
                 }
                 MiuixNavigationRail(
                     state = miuixNavState,
@@ -333,7 +329,7 @@ fun MainScreen(
                                 label = destinationLabel,
                             )
                             if (destination == MainDestination.Bookshelf && showGroupMenu) {
-                                BookshelfRailGroupMenuRoute(
+                                BookshelfRailGroupMenu(
                                     expanded = showGroupMenu,
                                     onDismissRequest = { showGroupMenu = false },
                                     onBeforeSelectGroup = {
@@ -359,7 +355,7 @@ fun MainScreen(
                                     val targetExpanded = !expanded
                                     if (targetExpanded) navState.expand()
                                     else navState.collapse()
-                                    onIntent(MainUiIntent.SetNavigationRailExpanded(targetExpanded))
+                                    viewModel.setNavExtended(targetExpanded)
                                 }
                             }
                         ) {
@@ -406,7 +402,6 @@ fun MainScreen(
                                 NavigationIcon(
                                     destination = destination,
                                     selected = selected,
-                                    customIconPath = mainUiState.customIconPath(destination),
                                     modifier = if (destination == MainDestination.Bookshelf) {
                                         Modifier.combinedClickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -423,7 +418,7 @@ fun MainScreen(
                                 )
 
                                 if (destination == MainDestination.Bookshelf && showGroupMenu) {
-                                    BookshelfRailGroupMenuRoute(
+                                    BookshelfRailGroupMenu(
                                         expanded = showGroupMenu,
                                         onDismissRequest = { showGroupMenu = false },
                                         onBeforeSelectGroup = {
@@ -436,7 +431,8 @@ fun MainScreen(
                             }
                         },
                         label = if (labelVisibilityMode != "unlabeled") {
-                            { AppText(stringResource(destination.labelId)) }
+                            val hasCustomIcon = destination.customIconPath.isNotEmpty()
+                            if (hasCustomIcon) null else {{ AppText(stringResource(destination.labelId)) }}
                         } else null
                     )
                 }
@@ -453,9 +449,7 @@ fun MainScreen(
                     ) {
                         destinations.forEachIndexed { index, destination ->
                             val selected = pagerState.targetPage == index
-                            val customIconPath = mainUiState.customIconPath(destination)
-                            val selectedCustomIconPath =
-                                mainUiState.selectedCustomIconPath(destination)
+                            val customIconPath = destination.customIconPath
                             val destinationLabel = stringResource(destination.labelId)
                             AppNavigationBarItem(
                                 modifier = Modifier.semantics(mergeDescendants = true) {
@@ -470,17 +464,14 @@ fun MainScreen(
                                 m3Icon = {
                                     NavigationIcon(
                                         destination = destination,
-                                        selected = selected,
-                                        customIconPath = if (selected) {
-                                            selectedCustomIconPath.ifEmpty { customIconPath }
-                                        } else customIconPath,
+                                        selected = selected
                                     )
                                 },
                                 m3IndicatorColor = GlassDefaults.glassColor(
                                     noBlurColor = LegadoTheme.colorScheme.secondaryContainer,
                                     blurAlpha = GlassDefaults.ThickBlurAlpha
                                 ),
-                                m3ShowLabel = showLabel,
+                                m3ShowLabel = showLabel && !customIconPath.isNotEmpty(),
                                 m3AlwaysShowLabel = alwaysShowLabel,
                                 useCustomIcon = customIconPath.isNotEmpty()
                             )
@@ -524,6 +515,7 @@ fun MainScreen(
                         CompositionLocalProvider(LocalLifecycleOwner provides pageLifecycleOwner) {
                             when (destination) {
                             MainDestination.Home -> HomeRouteScreen(
+                                showOverflowMenuRequest = homeOverflowMenuRequest,
                                 onOpenBook = { book ->
                                     context.startActivityForBook(book)
                                 },
@@ -545,7 +537,7 @@ fun MainScreen(
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
 
-                            MainDestination.Bookshelf -> BookshelfRouteScreen(
+                            MainDestination.Bookshelf -> BookshelfScreen(
                                 scrollToTopRequest = bookshelfScrollToTopRequest,
                                 onScrollToTopRequestHandled = { handledRequest ->
                                     if (bookshelfScrollToTopRequest == handledRequest) {
@@ -553,7 +545,7 @@ fun MainScreen(
                                     }
                                 },
                                 onBookClick = { book ->
-                                    onOpenBookshelfBook(book)
+                                    context.startActivityForBook(book)
                                 },
                                 onBookLongClick = { book, sharedCoverKey ->
                                     onNavigateToBookInfo(
@@ -573,18 +565,10 @@ fun MainScreen(
                                 animatedVisibilityScope = animatedVisibilityScope,
                             )
 
-                            MainDestination.Explore -> ExploreRouteScreen(
+                            MainDestination.Explore -> ExploreScreen(
                                 onOpenExploreShow = onNavigateToExploreShow,
-                                onOpenLogin = { sourceUrl ->
-                                    onNavigateToSourceLogin(
-                                        io.legado.app.ui.login.SourceLoginType.BookSource,
-                                        sourceUrl,
-                                    )
-                                },
-                                onOpenEdit = onNavigateToBookSourceEdit,
-                                onOpenSearch = onNavigateToScopedSearch,
                             )
-                            MainDestination.Rss -> RssRouteScreen(
+                            MainDestination.Rss -> RssScreen(
                                 onOpenSort = { sourceUrl, sortUrl, key ->
                                     onNavigateToRssSort(sourceUrl, sortUrl, key)
                                 },
@@ -592,25 +576,16 @@ fun MainScreen(
                                     onNavigateToRssRead(title, origin, link, openUrl, startPage)
                                 },
                                 onOpenFavorites = onNavigateToRssFavorites,
-                                onOpenRuleSub = onNavigateToRuleSub,
-                                onOpenLogin = { sourceUrl ->
-                                    onNavigateToSourceLogin(
-                                        io.legado.app.ui.login.SourceLoginType.RssSource,
-                                        sourceUrl,
-                                    )
-                                },
-                                onOpenSourceEdit = onNavigateToRssSourceEdit,
-                                onOpenSourceManage = onNavigateToRssSourceManage,
+                                onOpenRuleSub = onNavigateToRuleSub
                             )
-                            MainDestination.My -> MyRouteScreen(
+                            MainDestination.My -> MyScreen(
                                 onOpenSettings = onOpenSettings,
                                 onNavigateToChat = onNavigateToChat,
                                 onNavigate = { event ->
                                     when (event) {
                                         PrefClickEvent.OpenBookCacheManage -> onNavigateToBookCacheManage()
-                                        PrefClickEvent.OpenBookSourceManage -> onNavigateToBookSourceManage()
                                         PrefClickEvent.OpenReadRecord -> onNavigateToReadRecord()
-                                        else -> onIntent(MainUiIntent.HandlePreferenceClick(event))
+                                        else -> viewModel.onPrefClickEvent(event)
                                     }
                                 }
                             )
@@ -654,15 +629,12 @@ fun MainScreen(
                             tabsCount = destinations.size,
                             isBlurEnabled = useLiquidGlass,
                             hasCustomIcons = destinations.any { dest ->
-                                mainUiState.customIconPath(dest).isNotEmpty() ||
-                                        mainUiState.selectedCustomIconPath(dest).isNotEmpty()
+                                dest.customIconPath.isNotEmpty()
                             }
                         ) {
                             destinations.forEachIndexed { index, destination ->
                                 val selected = pagerState.targetPage == index
-                                val customIconPath = mainUiState.customIconPath(destination)
-                                val selectedCustomIconPath =
-                                    mainUiState.selectedCustomIconPath(destination)
+                                val hasCustomIcon = destination.customIconPath.isNotEmpty()
                                 val destinationLabel = stringResource(destination.labelId)
                                 FloatingBottomBarItem(
                                     onClick = {
@@ -676,12 +648,9 @@ fun MainScreen(
                                 ) {
                                     NavigationIcon(
                                         destination = destination,
-                                        customIconPath = if (selected) {
-                                            selectedCustomIconPath.ifEmpty { customIconPath }
-                                        } else customIconPath,
                                         selected = selected
                                     )
-                                    if (showLabel && (alwaysShowLabel || selected)) {
+                                    if (!hasCustomIcon && showLabel && (alwaysShowLabel || selected)) {
                                         AppText(
                                             text = stringResource(destination.labelId),
                                             style = MaterialTheme.typography.labelSmall,
@@ -746,50 +715,31 @@ private class MainPageLifecycleOwner : LifecycleOwner {
 }
 
 @Composable
-private fun BookshelfRailGroupMenuRoute(
+private fun BookshelfRailGroupMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     onBeforeSelectGroup: suspend () -> Unit,
     viewModel: BookshelfViewModel = koinViewModel()
 ) {
     val groupState by viewModel.groupSelectorState.collectAsStateWithLifecycle()
-    BookshelfRailGroupMenu(
-        expanded = expanded,
-        state = groupState,
-        onDismissRequest = onDismissRequest,
-        onSelectGroup = { groupId ->
-            onBeforeSelectGroup()
-            viewModel.onIntent(
-                io.legado.app.ui.main.bookshelf.BookshelfIntent.ChangeGroup(groupId)
-            )
-        },
-    )
-}
-
-@Composable
-private fun BookshelfRailGroupMenu(
-    expanded: Boolean,
-    state: io.legado.app.ui.main.bookshelf.BookshelfGroupSelectorState,
-    onDismissRequest: () -> Unit,
-    onSelectGroup: suspend (Long) -> Unit,
-) {
     val coroutineScope = rememberCoroutineScope()
 
     RoundDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest
     ) { dismiss ->
-        state.groups.forEachIndexed { groupIndex, group ->
+        groupState.groups.forEachIndexed { groupIndex, group ->
             RoundDropdownMenuItem(
                 text = group.groupName,
                 onClick = {
                     coroutineScope.launch {
-                        onSelectGroup(group.groupId)
+                        onBeforeSelectGroup()
+                        viewModel.changeGroup(group.groupId)
                         dismiss()
                     }
                 },
                 trailingIcon = {
-                    if (state.selectedGroupIndex == groupIndex) {
+                    if (groupState.selectedGroupIndex == groupIndex) {
                         Icon(
                             Icons.Default.Check,
                             null,
@@ -806,9 +756,9 @@ private fun BookshelfRailGroupMenu(
 private fun NavigationIcon(
     destination: MainDestination,
     selected: Boolean,
-    customIconPath: String,
     modifier: Modifier = Modifier
 ) {
+    val customIconPath = destination.customIconPath
     if (customIconPath.isNotEmpty()) {
         AsyncImage(
             model = customIconPath,
