@@ -620,8 +620,8 @@ fun MainActivity.mainEntryProvider(
                     "MainRouteSearch"
                 )
             ) {
-                fadeIn(animationSpec = tween(300)) togetherWith
-                        fadeOut(animationSpec = tween(300))
+                fadeIn(animationSpec = tween(200)) togetherWith
+                        fadeOut(animationSpec = tween(200))
             } else null
         } + NavDisplay.popTransitionSpec {
             val to = targetState.key
@@ -631,8 +631,8 @@ fun MainActivity.mainEntryProvider(
                     "MainRouteSearch"
                 )
             ) {
-                fadeIn(animationSpec = tween(300)) togetherWith
-                        fadeOut(animationSpec = tween(300))
+                fadeIn(animationSpec = tween(200)) togetherWith
+                        fadeOut(animationSpec = tween(200))
             } else null
         } + NavDisplay.predictivePopTransitionSpec { _ ->
             if (!AppConfig.isPredictiveBackEnabled) {
@@ -645,8 +645,8 @@ fun MainActivity.mainEntryProvider(
                         "MainRouteSearch"
                     )
                 ) {
-                    fadeIn(animationSpec = tween(300)) togetherWith
-                            fadeOut(animationSpec = tween(300))
+                    fadeIn(animationSpec = tween(200)) togetherWith
+                            fadeOut(animationSpec = tween(200))
                 } else null
             }
         }

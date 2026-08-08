@@ -263,20 +263,20 @@ open class MainActivity : BaseComposeActivity(), VariableDialog.Callback {
                 transitionSpec = {
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
                         initialOffset = { fullWidth -> fullWidth }
                     ) + fadeIn(
                         animationSpec = tween(
-                            durationMillis = 360,
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
                     )) togetherWith (slideOutOfContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
                         targetOffset = { fullWidth -> fullWidth / 4 }
                     ) + fadeOut(
                         animationSpec = tween(
-                            durationMillis = 360,
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
                     ))
@@ -284,27 +284,29 @@ open class MainActivity : BaseComposeActivity(), VariableDialog.Callback {
                 popTransitionSpec = {
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
                         initialOffset = { fullWidth -> -fullWidth / 4 }
                     ) + fadeIn(
                         animationSpec = tween(
-                            durationMillis = 360,
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
-                    )) togetherWith (scaleOut(
-                        targetScale = 0.8f,
-                        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
-                    ) + fadeOut(animationSpec = tween(durationMillis = 360)))
+                    )) togetherWith (slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.End,
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        targetOffset = { fullWidth -> fullWidth }
+                    ) + fadeOut(animationSpec = tween(durationMillis = 200)))
                 },
                 predictivePopTransitionSpec = { _ ->
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                        animationSpec = tween(easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
                         initialOffset = { fullWidth -> -fullWidth / 4 }
-                    ) + fadeIn(animationSpec = tween(easing = LinearOutSlowInEasing))) togetherWith (scaleOut(
-                        targetScale = 0.8f,
-                        animationSpec = tween(easing = FastOutSlowInEasing)
-                    ) + fadeOut(animationSpec = tween()))
+                    ) + fadeIn(animationSpec = tween(durationMillis = 200, easing = LinearOutSlowInEasing))) togetherWith (slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.End,
+                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                        targetOffset = { fullWidth -> fullWidth }
+                    ) + fadeOut(animationSpec = tween(durationMillis = 200)))
                 },
                 onBack = { MainNavigator.navigateBack(this@MainActivity, backStack) },
                 entryProvider = mainEntryProvider(

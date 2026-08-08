@@ -1,4 +1,4 @@
-﻿package io.legado.app.ui.replace
+package io.legado.app.ui.replace
 
 import android.content.Context
 import android.content.Intent
@@ -63,25 +63,25 @@ class ReplaceRuleActivity : BaseComposeActivity() {
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
                         animationSpec = tween(
-                            durationMillis = 480,
+                            durationMillis = 250,
                             easing = FastOutSlowInEasing
                         ),
                         initialOffset = { fullWidth -> fullWidth }
                     ) + fadeIn(
                         animationSpec = tween(
-                            durationMillis = 360,
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
                     )) togetherWith (slideOutOfContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
                         animationSpec = tween(
-                            durationMillis = 480,
+                            durationMillis = 250,
                             easing = FastOutSlowInEasing
                         ),
                         targetOffset = { fullWidth -> fullWidth / 4 }
                     ) + fadeOut(
                         animationSpec = tween(
-                            durationMillis = 360,
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
                     ))
@@ -90,43 +90,48 @@ class ReplaceRuleActivity : BaseComposeActivity() {
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
                         animationSpec = tween(
-                            durationMillis = 480,
+                            durationMillis = 250,
                             easing = FastOutSlowInEasing
                         ),
                         initialOffset = { fullWidth -> -fullWidth / 4 }
                     ) + fadeIn(
                         animationSpec = tween(
-                            durationMillis = 360,
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
-                    )) togetherWith (scaleOut(
-                        targetScale = 0.8f,
+                    )) togetherWith (slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.End,
                         animationSpec = tween(
-                            durationMillis = 480,
+                            durationMillis = 250,
                             easing = FastOutSlowInEasing
-                        )
+                        ),
+                        targetOffset = { fullWidth -> fullWidth }
                     ) + fadeOut(
-                        animationSpec = tween(durationMillis = 360)
+                        animationSpec = tween(durationMillis = 200)
                     ))
                 },
                 predictivePopTransitionSpec = { _ ->
                     (slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Start,
                         animationSpec = tween(
+                            durationMillis = 250,
                             easing = FastOutSlowInEasing
                         ),
                         initialOffset = { fullWidth -> -fullWidth / 4 }
                     ) + fadeIn(
                         animationSpec = tween(
+                            durationMillis = 200,
                             easing = LinearOutSlowInEasing
                         )
-                    )) togetherWith (scaleOut(
-                        targetScale = 0.8f,
+                    )) togetherWith (slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.End,
                         animationSpec = tween(
+                            durationMillis = 250,
                             easing = FastOutSlowInEasing
-                        )
+                        ),
+                        targetOffset = { fullWidth -> fullWidth }
                     ) + fadeOut(
-                        animationSpec = tween()
+                        animationSpec = tween(durationMillis = 200)
                     ))
                 },
                 onBack = {
